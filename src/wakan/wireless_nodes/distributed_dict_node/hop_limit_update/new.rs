@@ -8,6 +8,8 @@ impl HopLimitUpdate {
             time_of_last_hlu_broadcast: 0,
             hlu_mean_interval: 0,
             hlu_variance: 0,
+            midnight: 0,
+            ready_for_heartbeat: true,
         }
     }
 }

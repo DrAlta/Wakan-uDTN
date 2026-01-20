@@ -11,4 +11,8 @@ pub struct HopLimitUpdate {
     pub(super) hlu_mean_interval: Time,
     //  EMA of the squared differences from the mean.
     pub(super) hlu_variance: u32,
+    // the offset from the clock that this nodes heartbeats should be broadcart at.
+    pub(super) midnight: Time,
+
+    pub(super) ready_for_heartbeat: bool,
 }

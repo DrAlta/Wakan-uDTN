@@ -324,8 +324,8 @@ dependencies = [
 
 [[package]]
 name = "qol"
-version = "0.1.19"
-source = "git+https://github.com/DrAlta/rust_quality_of_life.git#4f8fb19e189e17cb46b10a5d12fef2430732e731"
+version = "0.1.24"
+source = "git+https://github.com/DrAlta/rust_quality_of_life.git#93bbd3b63637676e48e1e6d94414763265ecfc19"
 
 [[package]]
 name = "quad-rand"
