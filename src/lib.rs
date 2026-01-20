@@ -1,3 +1,17 @@
+/*
+we should redo the node interface to be like the following to allow multiple transceivers:
+```
+trait Transceiver<const ID: u8, Packet> {
+    fn tick(
+        &mut self, 
+        received: &[Arc<Packet>],      // Use a slice for better flexibility
+        transmit: &mut Vec<Arc<Packet>>, // Keep &mut Vec for memory reuse
+        now: Time
+    );
+}
+```
+this makes the proprigater harder as it has to be away of what `ID`s the node's trancseviers are on
+*/
 pub mod bubble_bucket;
 pub mod detect_cycles;
 pub mod frontends;
