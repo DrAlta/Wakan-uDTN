@@ -40,7 +40,6 @@ impl Node {
 use wakan_sim::wakan::DistributedDict;
 
 fn main() {
-    
     let node = DistributedDict::new(0x0100_0000);
 
     // Query

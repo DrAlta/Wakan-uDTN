@@ -1,18 +1,16 @@
 #![allow(dead_code)]
 use crate::wakan::{
-    Time, wireless_nodes::distributed_dict_node::{
-        HLU_SMOOTHING_DENOMINATOR, HLU_SMOOTHING_NUMERATOR, HopLimitUpdate, hop_limit_update::TARGET_INTERVAL
-    }
+    wireless_nodes::distributed_dict_node::{
+        hop_limit_update::TARGET_INTERVAL, HopLimitUpdate, HLU_SMOOTHING_DENOMINATOR,
+        HLU_SMOOTHING_NUMERATOR,
+    },
+    Time,
 };
 
 impl HopLimitUpdate {
-    fn handle_hop_limit_update_packet(
-        &mut self,
-        requested_hop_limit: u8,
-        now: Time,
-    ) {
+    fn handle_hop_limit_update_packet(&mut self, requested_hop_limit: u8, now: Time) {
         if requested_hop_limit < self.hop_limit {
-            return
+            return;
         }
 
         // todo!("replave with with Welford algo, https://www.johndcook.com/blog/standard_deviation/ {:?}", {
@@ -29,10 +27,10 @@ impl HopLimitUpdate {
         }
 
         // update midmight
-        if 
-            // if the least recaives HLU was the precessor to our heartbead
-            self.time_of_last_hlu_broadcast > self.time_of_last_hlu_received 
-            && 
+        if
+        // if the least recaives HLU was the precessor to our heartbead
+        self.time_of_last_hlu_broadcast > self.time_of_last_hlu_received
+            &&
             // and the successor is not more that 4 mean intervals after precessor. 
             // 1 is when we expt use to heat beat then 2 is when we excpt our succesor 
             // but more that 4 and we assumes we just missed the HLU so don't update
@@ -41,11 +39,11 @@ impl HopLimitUpdate {
             let midpoint = (self.time_of_last_hlu_received + now) / 2;
 
             let local_time = ((midpoint + TARGET_INTERVAL) - self.midnight) % (TARGET_INTERVAL * 2);
- 
+
             let x = (((self.midnight + TARGET_INTERVAL) * 9) + local_time) / 10;
             self.midnight = x % TARGET_INTERVAL
         }
- 
+
         self.time_of_last_hlu_received = now;
         if requested_hop_limit > self.hop_limit {
             // update hop_limit
