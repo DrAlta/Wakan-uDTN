@@ -1,3 +1,4 @@
+pub mod modules;
 mod structs;
 pub use structs::{
     range::{find_least_error_among_all, Case, Range},

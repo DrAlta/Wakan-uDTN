@@ -16,14 +16,18 @@ pub mod bubble_bucket;
 pub mod detect_cycles;
 pub mod frontends;
 mod size_expander;
+use std::collections::BTreeSet;
+
 pub use size_expander::size_expander;
 mod time_on_air;
 pub use time_on_air::{Bandwidth, LoRa};
 pub mod gui;
 pub mod rf;
 pub mod wakan;
-
+mod welford;
+pub use welford::Welford;
 pub type Number = ordered_f32::OrderedF32;
+pub type Set<T> = BTreeSet<T>;
 
 #[macro_export]
 macro_rules! impl_ops_via_intermediary {
