@@ -1,4 +1,4 @@
-use crate::wakan::Time;
+use crate::{Welford, wakan::Time};
 
 pub struct HopLimitUpdate {
     // The current maximum number of hops for discovery messages.
@@ -8,11 +8,11 @@ pub struct HopLimitUpdate {
     // Timestamp of the last time this node broadcast an HLU packet.
     pub(super) time_of_last_hlu_broadcast: Time,
     // EMA of receiving HLU packet that either increased or confirmed the hop_limit
-    pub(super) hlu_mean_interval: Time,
-    //  EMA of the squared differences from the mean.
-    pub(super) hlu_variance: u32,
+    pub(super) hlu_interval_welford: Welford<Time>,
     // the offset from the clock that this nodes heartbeats should be broadcart at.
     pub(super) midnight: Time,
 
-    pub(super) ready_for_heartbeat: bool,
+    pub(super) adjusted_beacon_interval: Time,
+
+    pub(super) time_of_next_beacon: Time,
 }

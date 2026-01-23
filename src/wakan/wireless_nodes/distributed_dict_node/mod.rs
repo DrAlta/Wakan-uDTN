@@ -36,7 +36,6 @@ type StartOfAddressRange = u64;
 const DEFAULT_HOP_LIMIT: u8 = 2;
 const HLU_SMOOTHING_NUMERATOR: u64 = 1;
 const HLU_SMOOTHING_DENOMINATOR: u64 = 10;
-
 const CROWN_SIZE: u64 = 128;
 const ROOT_SIZE: usize = 256;
 const LEVELS: usize = 7;
