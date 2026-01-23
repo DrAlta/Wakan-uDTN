@@ -13,7 +13,7 @@ pub struct VirtualVoteNode<MessageId, NodeAddress> {
     id: NodeId,
     virtual_vote: VirtualVote<MessageId, NodeAddress>,
 }
-impl<MessageId: std::hash::Hash + Ord + Clone, NodeAddress: std::cmp::PartialEq + Clone>
+impl<MessageId: std::hash::Hash + Ord + Clone, NodeAddress: std::cmp::PartialEq + Ord + Clone>
     WirelessNode<VirtualVotePacket<MessageId, NodeAddress>>
     for VirtualVoteNode<MessageId, NodeAddress>
 {

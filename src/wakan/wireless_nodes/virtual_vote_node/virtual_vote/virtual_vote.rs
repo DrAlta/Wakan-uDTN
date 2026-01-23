@@ -1,8 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::wakan::wireless_nodes::virtual_vote_node::MIN_NEEDED_TO_DROP;
-
-type Set<T> = Vec<T>;
+use crate::{Set, wakan::wireless_nodes::virtual_vote_node::MIN_NEEDED_TO_DROP};
 
 pub enum HandlePacketReturn<MessageId, NodeAddress> {
     AtEase,
@@ -31,10 +29,10 @@ impl<MessageId, NodeAddress> VirtualVote<MessageId, NodeAddress> {
         }
     }
 }
-impl<MessageId, NodeAddress> VirtualVote<MessageId, NodeAddress> {
+impl<MessageId, NodeAddress: Ord> VirtualVote<MessageId, NodeAddress> {
     pub fn handle_has_heard_packet(
         &mut self,
-        nodes_that_have_heard: &Vec<NodeAddress>,
+        nodes_that_have_heard: &Set<NodeAddress>,
         ready_to_drop: bool,
         message_id: MessageId,
         source: NodeAddress,
@@ -46,15 +44,15 @@ impl<MessageId, NodeAddress> VirtualVote<MessageId, NodeAddress> {
         let mut new_have_heard = Set::from([source.clone()]);
         if let Some(message_info) = self.messages.get_mut(&message_id) {
             if ready_to_drop {
-                message_info.neighbors_ready_to_drop.push(source)
+                message_info.neighbors_ready_to_drop.insert(source);
             }
             for node_address in nodes_that_have_heard {
                 if !message_info.has_heard.contains(node_address) {
-                    new_have_heard.push(node_address.clone())
+                    new_have_heard.insert(node_address.clone());
                 }
             }
             for newly_heard_has_heard in &new_have_heard {
-                message_info.has_heard.push(newly_heard_has_heard.clone())
+                message_info.has_heard.insert(newly_heard_has_heard.clone());
             }
             message_info.ready_to_drop =
                 message_info.ready_to_drop || message_info.has_heard.len() >= MIN_NEEDED_TO_DROP;
