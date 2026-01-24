@@ -1,6 +1,6 @@
+//! rename this `LaharRouting`  and call it "Laharing"
 use crate::wakan::Time;
 
-mod compute_time_on_next_beacon;
 mod handle_hop_limit_update_packet;
 mod hop_limit_update;
 pub use hop_limit_update::HopLimitUpdate;

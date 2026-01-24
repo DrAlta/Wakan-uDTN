@@ -1,10 +1,8 @@
 #![allow(dead_code)]
-use crate::wakan::{
-    wireless_nodes::distributed_dict_node::{HLU_SMOOTHING_DENOMINATOR, HopLimitUpdate, hop_limit_update::{MIN_BEACON_INTERVAL, TARGET_INTERVAL}}
-};
+use crate::wakan::{Time, modules::{BeaconThrottling, beacon_throttling::HLU_SMOOTHING_DENOMINATOR}};
 
-impl HopLimitUpdate {
-    pub fn compute_time_on_next_beacon(&mut self) {
+impl<const TARGET_INTERVAL: Time, const MIN_BEACON_INTERVAL: Time> BeaconThrottling<TARGET_INTERVAL, MIN_BEACON_INTERVAL> {
+    pub fn compute_time_of_next_beacon(&mut self) {
         let mean = self.hlu_interval_welford.mean();
         match TARGET_INTERVAL.cmp(&mean) {
             std::cmp::Ordering::Less => {

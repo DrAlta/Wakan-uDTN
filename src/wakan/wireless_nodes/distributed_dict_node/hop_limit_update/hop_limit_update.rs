@@ -1,18 +1,7 @@
-use crate::{Welford, wakan::Time};
+use crate::wakan::{modules::BeaconThrottling, wireless_nodes::distributed_dict_node::hop_limit_update::{MIN_BEACON_INTERVAL, TARGET_INTERVAL}};
 
 pub struct HopLimitUpdate {
     // The current maximum number of hops for discovery messages.
     pub(super) hop_limit: u8,
-    // Timestamp of the last received HLU packet that either increased or confirmed the hop_limit.
-    pub(super) time_of_last_hlu_received: Time,
-    // Timestamp of the last time this node broadcast an HLU packet.
-    pub(super) time_of_last_hlu_broadcast: Time,
-    // EMA of receiving HLU packet that either increased or confirmed the hop_limit
-    pub(super) hlu_interval_welford: Welford<Time>,
-    // the offset from the clock that this nodes heartbeats should be broadcart at.
-    pub(super) midnight: Time,
-
-    pub(super) adjusted_beacon_interval: Time,
-
-    pub(super) time_of_next_beacon: Time,
+    pub(super) beacon_throttling: BeaconThrottling<TARGET_INTERVAL, MIN_BEACON_INTERVAL>,
 }

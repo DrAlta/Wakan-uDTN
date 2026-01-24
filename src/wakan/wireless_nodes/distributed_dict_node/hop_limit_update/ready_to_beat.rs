@@ -6,6 +6,6 @@ use crate::wakan::{
 
 impl HopLimitUpdate {
     pub fn ready_to_beat(&self, now: Time) -> bool {
-        now >= self.time_of_next_beacon
+        self.beacon_throttling.ready_to_beat(now)
     }
 }
