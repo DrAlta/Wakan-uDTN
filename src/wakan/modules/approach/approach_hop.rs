@@ -4,11 +4,11 @@ pub struct ApproachHop<NodeAddress>{
  high_node_id: NodeAddress,
 }
 impl<NodeAddress: Ord> ApproachHop<NodeAddress> {
-    pub fn new(low_node_id: NodeAddress, high_node_id: NodeAddress) -> Self {
-        let (low_node_id, high_node_id) = if low_node_id <= high_node_id {
-            (low_node_id, high_node_id)
+    pub fn new(a_node_id: NodeAddress, b_node_id: NodeAddress) -> Self {
+        let (low_node_id, high_node_id) = if a_node_id <= b_node_id {
+            (a_node_id, b_node_id)
         } else {
-            (high_node_id, low_node_id)
+            (b_node_id, a_node_id)
         };
         Self {
             low_node_id,

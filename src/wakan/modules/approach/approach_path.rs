@@ -22,4 +22,9 @@ impl<NodeAddress:Clone + Ord> ApproachPath<NodeAddress> {
             self.0.entry(time).or_insert_with(Set::new).extend(hops);
         }
     }
+    pub fn insert(&mut self, time: Time, approach_hop: ApproachHop<NodeAddress>) -> bool {
+        self.0.entry(time).or_insert_with(Set::new).insert(
+            approach_hop
+        )
+    }
 }
