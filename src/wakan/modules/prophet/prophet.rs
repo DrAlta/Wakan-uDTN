@@ -3,138 +3,167 @@ use std::rc::Rc;
 
 use crate::wakan::{NodeId, Radio, RecievedTime, Time, Transmission, WirelessNode};
 
-use super::{Bundle, BundleId, ProphetPacket};
+use super::{Bundle, BundleId, ProphetConfig, ProphetPacket};
 
-/// PRoPHETv2 router implementing the WirelessNode interface
+fn get_pred(preds: &HashMap<NodeId, f64>, host: &NodeId) -> f64 {
+    *preds.get(host).unwrap_or(&0.0)
+}
+
+fn update_delivery_pred(
+    preds: &mut HashMap<NodeId, f64>,
+    last_encounter: &mut HashMap<NodeId, Time>,
+    now: Time,
+    host: &NodeId,
+    cfg: &ProphetConfig,
+) {
+    let sim_time = now as f64;
+    let last_enc = last_encounter.get(host).copied().unwrap_or(0) as f64;
+
+    let penc = if last_enc == 0.0 {
+        cfg.penc_max
+    } else {
+        let dt = sim_time - last_enc;
+        if dt <= cfg.i_typ {
+            cfg.penc_max * (dt / cfg.i_typ)
+        } else {
+            cfg.penc_max
+        }
+    };
+
+    let old = get_pred(preds, host);
+    let new = old + (1.0 - old) * penc;
+    preds.insert(host.clone(), new);
+    last_encounter.insert(host.clone(), now);
+}
+
+fn age_preds(preds: &mut HashMap<NodeId, f64>, last_age_update: &mut Time, now: Time, cfg: &ProphetConfig) {
+    if now <= *last_age_update {
+        return;
+    }
+    let dt = (now - *last_age_update) as f64 / cfg.seconds_in_time_unit;
+    if dt <= 0.0 {
+        return;
+    }
+    let mult = cfg.gamma.powf(dt);
+    for v in preds.values_mut() {
+        *v *= mult;
+    }
+    *last_age_update = now;
+}
+
+fn update_transitive(
+    preds: &mut HashMap<NodeId, f64>,
+    via: &NodeId,
+    neighbor_rib: &HashMap<NodeId, f64>,
+    beta: f64,
+    self_id: &NodeId,
+) {
+    let p_ab = get_pred(preds, via);
+    for (c, p_bc) in neighbor_rib.iter() {
+        if c == self_id {
+            continue;
+        }
+        let p_old = get_pred(preds, c);
+        let p_new = p_ab * p_bc * beta;
+        if p_new > p_old {
+            preds.insert(c.clone(), p_new);
+        }
+    }
+}
+
+//
+// Neighbor/session state
+//
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd)]
+enum NeighborPhase {
+    Idle,
+    HelloExchanged,
+    RibDictSent,
+    RibSent,
+    OffersExchanged,
+}
+
+#[derive(Debug, Clone)]
+struct NeighborState {
+    phase: NeighborPhase,
+    last_hello: Time,
+    last_contact: Time,
+    // dictionary and rib as seen from neighbor
+    rib_dict: Vec<NodeId>,
+    rib: HashMap<NodeId, f64>,
+    // bundles we know neighbor has accepted
+    accepted_bundles: HashSet<BundleId>,
+}
+
+impl NeighborState {
+    fn new() -> Self {
+        Self {
+            phase: NeighborPhase::Idle,
+            last_hello: 0,
+            last_contact: 0,
+            rib_dict: Vec::new(),
+            rib: HashMap::new(),
+            accepted_bundles: HashSet::new(),
+        }
+    }
+}
+
+//
+// Main node
+//
+
 #[derive(Debug, Clone)]
 pub struct ProphetNode {
     pub id: NodeId,
 
-    /// Delivery predictabilities P(a,b)
+    // delivery predictabilities P(a,b)
     preds: HashMap<NodeId, f64>,
-    /// Last encounter time with each neighbor
     last_encounter: HashMap<NodeId, Time>,
-    /// Last time we aged the delivery predictabilities
     last_age_update: Time,
 
-    /// Neighbor RIBs (their delivery predictabilities)
-    neighbor_ribs: HashMap<NodeId, HashMap<NodeId, f64>>,
+    // per-neighbor state
+    neighbors: HashMap<NodeId, NeighborState>,
 
-    /// Bundles we currently store
+    // local bundles
     bundles: HashMap<BundleId, Bundle>,
-    /// Bundles we have already delivered (to avoid re-processing)
     delivered: HashSet<BundleId>,
 
-    /// For avoiding sending the same bundle to the same neighbor repeatedly in one tick
+    // per-tick send guard
     sent_this_tick: HashSet<(NodeId, BundleId)>,
 
-    /// Local bundle id counter
+    // local bundle id counter
     next_bundle_id: u64,
 
-    /// Next scheduled hello / RIB times
+    // timers
     next_hello: Time,
     next_rib: Time,
 
-    /// Configuration parameters (adapted from Java implementation)
-    seconds_in_time_unit: f64,
-    beta: f64,
-    gamma: f64,
-    penc_max: f64,
-    i_typ: f64,
-    hello_interval: Time,
-    rib_interval: Time,
+    cfg: ProphetConfig,
 }
 
 impl ProphetNode {
-    fn default_beta() -> f64 {
-        0.9
-    }
-
-    fn default_gamma() -> f64 {
-        // Same constant as Java: 0.999885791
-        0.999_885_791
-    }
-
-    fn default_penc_max() -> f64 {
-        0.5
-    }
-
-    fn default_i_typ() -> f64 {
-        1800.0
-    }
-
-    fn default_seconds_in_time_unit() -> f64 {
-        // You can tune this; 1.0 means "age per second"
-        1.0
-    }
-
-    fn default_hello_interval() -> Time {
-        10
-    }
-
-    fn default_rib_interval() -> Time {
-        30
-    }
-    fn get_pred_for(&self,host: &NodeId) -> f64 {
-        *self.preds.get(host).unwrap_or(&0.0)
-    }
-
-    fn update_delivery_pred_for(&mut self, now: Time, host: &NodeId) {
-        let sim_time = now as f64;
-        let last_enc = self.last_encounter.get(host).copied().unwrap_or(0) as f64;
-
-        let penc = if last_enc == 0.0 {
-            self.penc_max
-        } else {
-            let dt = sim_time - last_enc;
-            if dt <= self.i_typ {
-                self.penc_max * (dt / self.i_typ)
-            } else {
-                self.penc_max
-            }
-        };
-
-        let old = self.get_pred_for(host);
-        let new = old + (1.0 - old) * penc;
-        self.preds.insert(host.clone(), new);
-        self.last_encounter.insert(host.clone(), now);
-    }
-
-    fn update_transitive_preds(&mut self, now: Time, via: &NodeId) {
-        let p_ab = self.get_pred_for(via); // P(a,b)
-        let others = match self.neighbor_ribs.get(via) {
-            Some(m) => m,
-            None => return,
-        };
-
-        for (c, p_bc) in others.iter() {
-            if c == &self.id {
-                continue;
-            }
-            let p_old = self.get_pred_for(c);
-            let p_new = p_ab * p_bc * self.beta;
-            if p_new > p_old {
-                self.preds.insert(c.clone(), p_new);
-            }
+    pub fn new_with_config(id: NodeId, cfg: ProphetConfig) -> Self {
+        Self {
+            id,
+            preds: HashMap::new(),
+            last_encounter: HashMap::new(),
+            last_age_update: 0,
+            neighbors: HashMap::new(),
+            bundles: HashMap::new(),
+            delivered: HashSet::new(),
+            sent_this_tick: HashSet::new(),
+            next_bundle_id: 0,
+            next_hello: 0,
+            next_rib: 0,
+            cfg,
         }
     }
 
-    fn age_delivery_preds(&mut self, now: Time) {
-        if now <= self.last_age_update {
-            return;
-        }
-        let dt = (now - self.last_age_update) as f64 / self.seconds_in_time_unit;
-        if dt <= 0.0 {
-            return;
-        }
-        let mult = self.gamma.powf(dt);
-        for v in self.preds.values_mut() {
-            *v *= mult;
-        }
-        self.last_age_update = now;
+    fn neighbor_mut(&mut self, nid: &NodeId) -> &mut NeighborState {
+        self.neighbors.entry(nid.clone()).or_insert_with(NeighborState::new)
     }
 
-    /// Create a new local bundle (for application use)
     pub fn create_bundle(&mut self, now: Time, dst: NodeId) -> Bundle {
         let id = BundleId(self.next_bundle_id);
         self.next_bundle_id += 1;
@@ -147,139 +176,359 @@ impl ProphetNode {
         self.bundles.insert(id, b.clone());
         b
     }
-}
 
-impl WirelessNode<ProphetPacket> for ProphetNode {
-    fn tick(
+    fn build_rib_dict_and_entries(&self) -> (Vec<NodeId>, Vec<(u16, f64)>) {
+        // Simple: dict is just all known NodeIds in preds
+        let mut dict: Vec<NodeId> = self.preds.keys().cloned().collect();
+        dict.sort();
+        let mut entries = Vec::new();
+        for (idx, nid) in dict.iter().enumerate() {
+            let p = get_pred(&self.preds, nid);
+            if p > 0.0 {
+                entries.push((idx as u16, p));
+            }
+        }
+        (dict, entries)
+    }
+
+    fn handle_hello(
         &mut self,
         now: Time,
-        recieved_packets: Vec<(RecievedTime, Rc<ProphetPacket>, Radio)>,
-    ) -> Result<Vec<Transmission<ProphetPacket>>, String> {
-        self.sent_this_tick.clear();
-        self.age_delivery_preds(now);
-
-        let mut transmissions: Vec<Transmission<ProphetPacket>> = Vec::new();
-        let mut neighbors_this_tick: HashSet<NodeId> = HashSet::new();
-
-        // Periodic Hello and RIB
-        if now >= self.next_hello {
-            let pkt = ProphetPacket::Hello { from: self.id.clone() };
-            transmissions.push(Transmission::new(now + 1, pkt, Radio::from(0)));
-            self.next_hello = now + self.hello_interval;
+        from: &NodeId,
+        _version: u8,
+    ) {
+        let n = self.neighbor_mut(from);
+        n.last_hello = now;
+        n.last_contact = now;
+        if n.phase == NeighborPhase::Idle {
+            n.phase = NeighborPhase::HelloExchanged;
         }
+        update_delivery_pred(
+            &mut self.preds,
+            &mut self.last_encounter,
+            now,
+            from,
+            &self.cfg,
+        );
+    }
 
-        if now >= self.next_rib {
-            let preds_vec: Vec<(NodeId, f64)> = {
-                self.age_delivery_preds(now);
-                self.preds.iter().map(|(k, v)| (k.clone(), *v)).collect()
-            };
-            let pkt = ProphetPacket::RIB {
-                from: self.id.clone(),
-                preds: preds_vec,
-            };
-            transmissions.push(Transmission::new(now + 1, pkt, Radio::from(0)));
-            self.next_rib = now + self.rib_interval;
+    fn handle_rib_dict(
+        &mut self,
+        now: Time,
+        from: &NodeId,
+        dict: &[NodeId],
+    ) {
+        let n = self.neighbor_mut(from);
+        n.last_contact = now;
+        n.rib_dict = dict.to_vec();
+        if n.phase == NeighborPhase::HelloExchanged {
+            n.phase = NeighborPhase::RibDictSent;
         }
+        update_delivery_pred(
+            &mut self.preds,
+            &mut self.last_encounter,
+            now,
+            from,
+            &self.cfg,
+        );
+    }
 
-        // Process received packets
-        for (_rt, packet_rc, _radio) in recieved_packets.into_iter() {
-            match packet_rc.as_ref() {
-                ProphetPacket::Hello { from } => {
-                    neighbors_this_tick.insert(from.clone());
-                    self.update_delivery_pred_for(now, from);
-                }
-                ProphetPacket::RIB { from, preds } => {
-                    neighbors_this_tick.insert(from.clone());
-                    self.update_delivery_pred_for(now, from);
-                    let mut map = HashMap::new();
-                    for (n, p) in preds.iter() {
-                        map.insert(n.clone(), *p);
-                    }
-                    self.neighbor_ribs.insert(from.clone(), map);
-                    self.update_transitive_preds(now, from);
-                }
-                ProphetPacket::Data { from, bundle } => {
-                    neighbors_this_tick.insert(from.clone());
-                    self.update_delivery_pred_for(now, from);
+    fn handle_rib(
+        &mut self,
+        now: Time,
+        from: &NodeId,
+        entries: &[(u16, f64)],
+    ) {
+        let n = self.neighbor_mut(from);
+        n.last_contact = now;
 
-                    if self.delivered.contains(&bundle.id) {
-                        continue;
-                    }
-
-                    if !self.bundles.contains_key(&bundle.id) {
-                        self.bundles.insert(bundle.id, bundle.clone());
-                    }
-
-                    if bundle.dst == self.id {
-                        // Delivered here
-                        self.delivered.insert(bundle.id);
-                    }
-                }
+        // rebuild neighbor rib
+        n.rib.clear();
+        for (idx, p) in entries.iter() {
+            if let Some(nid) = n.rib_dict.get(*idx as usize) {
+                n.rib.insert(nid.clone(), *p);
             }
         }
 
-        // Forwarding decisions (GRTR-like)
-        for neighbor in neighbors_this_tick.iter().cloned() {
-            // For each bundle we hold, decide whether to forward to this neighbor
-            //let neighbor_pred_map = self.neighbor_ribs.get(&neighbor);
+        update_delivery_pred(
+            &mut self.preds,
+            &mut self.last_encounter,
+            now,
+            from,
+            &self.cfg,
+        );
+
+        // apply transitivity
+        update_transitive(
+            &mut self.preds,
+            from,
+            &n.rib,
+            self.cfg.beta,
+            &self.id,
+        );
+
+        if n.phase == NeighborPhase::RibDictSent {
+            n.phase = NeighborPhase::RibSent;
+        }
+    }
+
+    fn handle_bundle_offer(
+        &mut self,
+        now: Time,
+        from: &NodeId,
+        bundles: &[BundleId],
+    ) -> Vec<BundleId> {
+        let n = self.neighbor_mut(from);
+        n.last_contact = now;
+
+        update_delivery_pred(
+            &mut self.preds,
+            &mut self.last_encounter,
+            now,
+            from,
+            &self.cfg,
+        );
+
+        let mut accepted = Vec::new();
+        for bid in bundles {
+            if self.delivered.contains(bid) {
+                continue;
+            }
+            if !self.bundles.contains_key(bid) {
+                accepted.push(*bid);
+            }
+        }
+
+        if n.phase == NeighborPhase::RibSent {
+            n.phase = NeighborPhase::OffersExchanged;
+        }
+
+        accepted
+    }
+
+    fn handle_bundle_response(
+        &mut self,
+        now: Time,
+        from: &NodeId,
+        accepted: &[BundleId],
+    ) {
+        let n = self.neighbor_mut(from);
+        n.last_contact = now;
+        n.accepted_bundles.extend(accepted.iter().copied());
+
+        update_delivery_pred(
+            &mut self.preds,
+            &mut self.last_encounter,
+            now,
+            from,
+            &self.cfg,
+        );
+    }
+
+    fn handle_data(
+        &mut self,
+        now: Time,
+        from: &NodeId,
+        bundle: &Bundle,
+    ) {
+        let n = self.neighbor_mut(from);
+        n.last_contact = now;
+
+        update_delivery_pred(
+            &mut self.preds,
+            &mut self.last_encounter,
+            now,
+            from,
+            &self.cfg,
+        );
+
+        if self.delivered.contains(&bundle.id) {
+            return;
+        }
+
+        if !self.bundles.contains_key(&bundle.id) {
+            self.bundles.insert(bundle.id, bundle.clone());
+        }
+
+        if bundle.dst == self.id {
+            self.delivered.insert(bundle.id);
+        }
+    }
+
+    fn build_periodic_control(
+        &mut self,
+        now: Time,
+        transmissions: &mut Vec<Transmission<ProphetPacket>>,
+    ) {
+        if now >= self.next_hello {
+            let pkt = ProphetPacket::Hello {
+                from: self.id.clone(),
+                version: 2,
+            };
+            transmissions.push(Transmission::new(now + 1, pkt, Radio::from(0)));
+            self.next_hello = now + self.cfg.hello_interval;
+        }
+
+        if now >= self.next_rib {
+            age_preds(&mut self.preds, &mut self.last_age_update, now, &self.cfg);
+            let (dict, entries) = self.build_rib_dict_and_entries();
+
+            let dict_pkt = ProphetPacket::RibDict {
+                from: self.id.clone(),
+                dict: dict.clone(),
+            };
+            transmissions.push(Transmission::new(now + 1, dict_pkt, Radio::from(0)));
+
+            let rib_pkt = ProphetPacket::Rib {
+                from: self.id.clone(),
+                entries,
+            };
+            transmissions.push(Transmission::new(now + 2, rib_pkt, Radio::from(0)));
+
+            self.next_rib = now + self.cfg.rib_interval;
+        }
+    }
+
+    fn build_offers_and_data(
+        &mut self,
+        now: Time,
+        neighbors_this_tick: &HashSet<NodeId>,
+        transmissions: &mut Vec<Transmission<ProphetPacket>>,
+    ) {
+        // First: send offers
+        for neighbor in neighbors_this_tick.iter() {
+            let n = match self.neighbors.get(neighbor) {
+                Some(s) => s,
+                None => continue,
+            };
+
+            // Only offer if we have RIB exchange done
+            if n.phase < NeighborPhase::RibSent {
+                continue;
+            }
+
+            let mut offered: Vec<BundleId> = Vec::new();
 
             for bundle in self.bundles.values() {
                 if self.delivered.contains(&bundle.id) {
                     continue;
                 }
 
-                // Avoid sending the same bundle to the same neighbor multiple times in this tick
                 if self.sent_this_tick.contains(&(neighbor.clone(), bundle.id)) {
                     continue;
                 }
 
-                // If neighbor is the destination, always send
-                let should_send = if bundle.dst == neighbor {
+                // GRTR / GRTR+
+                let my_p = get_pred(&self.preds, &bundle.dst);
+                let neighbor_p = n.rib.get(&bundle.dst).copied().unwrap_or(0.0);
+
+                let should_offer = if bundle.dst == *neighbor {
+                    // GRTR+ : always offer if neighbor is destination
                     true
                 } else {
-                    // Otherwise, send only if neighbor has higher delivery predictability
-                    let my_p = self.get_pred_for(&bundle.dst);
-                    let neighbor_p = self.neighbor_ribs.get(&neighbor)
-                        .and_then(|m| m.get(&bundle.dst))
-                        .copied()
-                        .unwrap_or(0.0);
-                    neighbor_p >= my_p && neighbor_p > 0.0
+                    neighbor_p > my_p && neighbor_p > 0.0
                 };
 
-                if should_send {
+                if should_offer {
+                    offered.push(bundle.id);
+                }
+            }
+
+            if !offered.is_empty() {
+                let pkt = ProphetPacket::BundleOffer {
+                    from: self.id.clone(),
+                    bundles: offered.clone(),
+                };
+                transmissions.push(Transmission::new(now + 1, pkt, Radio::from(0)));
+            }
+        }
+
+        // Second: send data for accepted bundles
+        for neighbor in neighbors_this_tick.iter() {
+            let n = match self.neighbors.get(neighbor) {
+                Some(s) => s,
+                None => continue,
+            };
+
+            for bid in n.accepted_bundles.iter() {
+                if let Some(bundle) = self.bundles.get(bid) {
+                    if self.sent_this_tick.contains(&(neighbor.clone(), *bid)) {
+                        continue;
+                    }
                     let pkt = ProphetPacket::Data {
                         from: self.id.clone(),
                         bundle: bundle.clone(),
                     };
-                    transmissions.push(Transmission::new(now + 1, pkt, Radio::from(0)));
-                    self.sent_this_tick.insert((neighbor.clone(), bundle.id));
+                    transmissions.push(Transmission::new(now + 2, pkt, Radio::from(0)));
+                    self.sent_this_tick.insert((neighbor.clone(), *bid));
+                }
+            }
+        }
+    }
+}
+
+impl WirelessNode<ProphetPacket> for ProphetNode {
+    fn new(id: NodeId) -> Self {
+        Self::new_with_config(id, ProphetConfig::default())
+    }
+
+    fn tick(
+        &mut self,
+        now: Time,
+        recieved_packets: Vec<(RecievedTime, Rc<ProphetPacket>, Radio)>,
+    ) -> Result<Vec<Transmission<ProphetPacket>>, String> {
+        self.sent_this_tick.clear();
+        age_preds(&mut self.preds, &mut self.last_age_update, now, &self.cfg);
+
+        let mut transmissions: Vec<Transmission<ProphetPacket>> = Vec::new();
+        let mut neighbors_this_tick: HashSet<NodeId> = HashSet::new();
+
+        // periodic control (Hello, RIB)
+        self.build_periodic_control(now, &mut transmissions);
+
+        // process incoming
+        for (_rt, packet_rc, _radio) in recieved_packets.into_iter() {
+            match packet_rc.as_ref() {
+                ProphetPacket::Hello { from, version } => {
+                    neighbors_this_tick.insert(from.clone());
+                    self.handle_hello(now, from, *version);
+                }
+                ProphetPacket::RibDict { from, dict } => {
+                    neighbors_this_tick.insert(from.clone());
+                    self.handle_rib_dict(now, from, dict);
+                }
+                ProphetPacket::Rib { from, entries } => {
+                    neighbors_this_tick.insert(from.clone());
+                    self.handle_rib(now, from, entries);
+                }
+                ProphetPacket::BundleOffer { from, bundles } => {
+                    neighbors_this_tick.insert(from.clone());
+                    let accepted = self.handle_bundle_offer(now, from, bundles);
+                    if !accepted.is_empty() {
+                        let pkt = ProphetPacket::BundleResponse {
+                            from: self.id.clone(),
+                            accepted,
+                        };
+                        transmissions.push(Transmission::new(now + 1, pkt, Radio::from(0)));
+                    }
+                }
+                ProphetPacket::BundleResponse { from, accepted } => {
+                    neighbors_this_tick.insert(from.clone());
+                    self.handle_bundle_response(now, from, accepted);
+                }
+                ProphetPacket::Data { from, bundle } => {
+                    neighbors_this_tick.insert(from.clone());
+                    self.handle_data(now, from, bundle);
+                }
+                ProphetPacket::Error { .. } => {
+                    // ignore for now
                 }
             }
         }
 
-        Ok(transmissions)
-    }
+        // offers + data
+        self.build_offers_and_data(now, &neighbors_this_tick, &mut transmissions);
 
-    fn new(id: NodeId) -> Self {
-        Self {
-            id,
-            preds: HashMap::new(),
-            last_encounter: HashMap::new(),
-            last_age_update: 0,
-            neighbor_ribs: HashMap::new(),
-            bundles: HashMap::new(),
-            delivered: HashSet::new(),
-            sent_this_tick: HashSet::new(),
-            next_bundle_id: 0,
-            next_hello: 0,
-            next_rib: 0,
-            seconds_in_time_unit: Self::default_seconds_in_time_unit(),
-            beta: Self::default_beta(),
-            gamma: Self::default_gamma(),
-            penc_max: Self::default_penc_max(),
-            i_typ: Self::default_i_typ(),
-            hello_interval: Self::default_hello_interval(),
-            rib_interval: Self::default_rib_interval(),
-        }
+        Ok(transmissions)
     }
 }

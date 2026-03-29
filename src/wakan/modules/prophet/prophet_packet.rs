@@ -1,45 +1,40 @@
-use std::fmt;
-
 use crate::wakan::NodeId;
 
-use super::Bundle;
+use super::{Bundle, BundleId};
 
 
-/// All packet types used by the PRoPHETv2 router
 #[derive(Debug, Clone)]
 pub enum ProphetPacket {
-    /// Neighbor discovery / contact indication
     Hello {
         from: NodeId,
+        version: u8,
     },
-    /// Routing information base (delivery predictabilities)
-    RIB {
+    RibDict {
         from: NodeId,
-        preds: Vec<(NodeId, f64)>,
+        // For simplicity, we just send NodeId list as "dictionary"
+        dict: Vec<NodeId>,
     },
-    /// Data bundle being forwarded
+    Rib {
+        from: NodeId,
+        // (index in dict, predictability)
+        entries: Vec<(u16, f64)>,
+    },
+    BundleOffer {
+        from: NodeId,
+        // bundle ids being offered
+        bundles: Vec<BundleId>,
+    },
+    BundleResponse {
+        from: NodeId,
+        // which bundles we accept
+        accepted: Vec<BundleId>,
+    },
     Data {
         from: NodeId,
         bundle: Bundle,
     },
-}
-
-impl fmt::Display for ProphetPacket {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ProphetPacket::Hello { from } => {
-                write!(f, "Hello(from={})", from.0)
-            }
-            ProphetPacket::RIB { from, preds } => {
-                write!(f, "RIB(from={}, {} entries)", from.0, preds.len())
-            }
-            ProphetPacket::Data { from, bundle } => {
-                write!(
-                    f,
-                    "Data(from={}, bundle_id={}, src={}, dst={})",
-                    from.0, (bundle.id).0, (bundle.src).0, (bundle.dst).0
-                )
-            }
-        }
-    }
+    Error {
+        from: NodeId,
+        code: u16,
+    },
 }
