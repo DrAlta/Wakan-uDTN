@@ -14,6 +14,8 @@ this makes the proprigater harder as it has to be away of what `ID`s the node's 
 */
 pub mod bubble_bucket;
 pub mod detect_cycles;
+mod exponentially_weighted_moving_average;
+pub use exponentially_weighted_moving_average::ExponentiallyWeightedMovingAverage;
 pub mod frontends;
 mod size_expander;
 use std::collections::BTreeSet;

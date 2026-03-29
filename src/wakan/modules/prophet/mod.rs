@@ -1,0 +1,21 @@
+mod get_p_old;
+mod get_predictability_for;
+mod handle_contact;
+mod handle_handshake;
+mod mule_info;
+use mule_info::MuleInfo;
+mod p_encounter;
+pub use p_encounter::p_encounter;
+mod prophet;
+pub use prophet::Prophet;
+mod prophet_packet;
+pub use prophet_packet::ProphetPacket;
+
+use crate::Number;
+const ENCOUTER_MAX: Number = Number::new(7, 10);
+const ENCOUTER_FIRST: Number = Number::HALF;
+const FIRST_THRESHOLD: Number = Number::new(1, 10);
+const ALPHA: Number = Number::HALF;
+const BETA: Number = Number::new(9, 10);
+const GAMMA: Number = Number::new(999, 1000);
+const DELTA: Number = Number::new(1, 100);

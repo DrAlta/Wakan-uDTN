@@ -6,5 +6,5 @@ mod new;
 mod ready_to_beat;
 mod set_time_of_next_beacon;
 
-const HLU_SMOOTHING_NUMERATOR: u64 = 1;
+//const HLU_SMOOTHING_NUMERATOR: u64 = 1;
 const HLU_SMOOTHING_DENOMINATOR: u64 = 10;

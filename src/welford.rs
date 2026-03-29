@@ -1,15 +1,15 @@
 use qol::AsA;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Welford<T> {
     count: T,
     mean: T,
     m2: T, // Sum of squares of differences from the mean
 }
 
-impl<T: Default> Welford<T> {
-    pub fn new() -> Self {
-        Self::default()
+impl<T> Welford<T> {
+    pub fn new(count: T, mean: T, m2: T) -> Self {
+        Self{ count, mean, m2 }
     }
 }
 impl<T: Clone + core::ops::AddAssign + core::ops::Sub<Output=T> + core::ops::Mul<Output=T> + core::ops::Div<Output=T>> Welford<T> 

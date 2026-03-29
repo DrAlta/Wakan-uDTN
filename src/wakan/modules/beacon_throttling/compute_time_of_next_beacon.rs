@@ -4,15 +4,16 @@ use crate::wakan::{Time, modules::{BeaconThrottling, beacon_throttling::HLU_SMOO
 impl<const TARGET_INTERVAL: Time, const MIN_BEACON_INTERVAL: Time> BeaconThrottling<TARGET_INTERVAL, MIN_BEACON_INTERVAL> {
     pub fn compute_time_of_next_beacon(&mut self) {
         let mean = self.hlu_interval_welford.mean();
+        let delta = 1.max(mean / HLU_SMOOTHING_DENOMINATOR);
         match TARGET_INTERVAL.cmp(&mean) {
             std::cmp::Ordering::Less => {
                 //mean is greater than target interval so we need to speed up
-                self.adjusted_beacon_interval -= 1.max(mean / HLU_SMOOTHING_DENOMINATOR)
+                self.adjusted_beacon_interval -= delta;
             },
             std::cmp::Ordering::Equal => (),
             std::cmp::Ordering::Greater => {
                 //mean is less than target interval so we need to slow down
-                self.adjusted_beacon_interval += 1.max(mean / HLU_SMOOTHING_DENOMINATOR)
+                self.adjusted_beacon_interval += delta;
             },
         }
 
