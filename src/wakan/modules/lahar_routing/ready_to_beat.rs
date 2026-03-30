@@ -1,10 +1,8 @@
 #![allow(dead_code)]
-use crate::wakan::{
-    wireless_nodes::distributed_dict_node::HopLimitUpdate,
-    Time,
-};
+use crate::wakan::Time;
+use crate::wakan::modules::lahar_routing::LaharRouting;
 
-impl HopLimitUpdate {
+impl LaharRouting {
     pub fn ready_to_beat(&self, now: Time) -> bool {
         self.beacon_throttling.ready_to_beat(now)
     }

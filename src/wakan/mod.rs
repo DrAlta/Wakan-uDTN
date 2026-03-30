@@ -16,7 +16,6 @@ pub use wireless_nodes::{
 };
 
 // modules
-pub use wireless_nodes::{DistributedDict, HopLimitUpdate};
 pub const SIM_SIZE: usize = 25;
 
 pub type Time = u64;

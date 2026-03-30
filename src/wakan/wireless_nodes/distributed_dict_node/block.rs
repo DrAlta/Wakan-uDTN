@@ -7,7 +7,9 @@ use super::Path;
 /// A Block holds the list of nodes that "keep track" of that block.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Block {
-    owners: Vec<NodeAddress>,
+    pub (super) owners: Vec<NodeAddress>,
+    // total_nodes keeps track of the number of nodes in the address range covered by the block.
+    pub (super) total_nodes: u64,
 }
 
 impl Block {
@@ -15,6 +17,18 @@ impl Block {
         if !self.owners.contains(&addr) {
             self.owners.push(addr);
         }
+    }
+
+    pub fn record_total_nodes(&mut self, total_nodes: u64) {
+        self.total_nodes = total_nodes;
+    }
+
+    pub fn is_sparse(&self, threshold: u64) -> bool {
+        self.total_nodes != 0 && self.total_nodes <= threshold
+    }
+
+    pub fn owner_count(&self) -> usize {
+        self.owners.len()
     }
 
     /// Return a Path to any owner that we already know about in `tracked_nodes`.

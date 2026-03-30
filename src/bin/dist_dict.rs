@@ -37,9 +37,10 @@ impl Node {
 
 */
 
-use wakan_sim::wakan::DistributedDict;
+///use wakan_sim::wakan::DistributedDict;
 
 fn main() {
+/*
     let node = DistributedDict::new(0x0100_0000);
 
     // Query
@@ -59,4 +60,5 @@ fn main() {
     } else {
         println!("No path known or node offline in canopy");
     }
+*/
 }

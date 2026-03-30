@@ -1,19 +1,19 @@
 use std::fmt;
 
+use crate::wakan::wireless_nodes::distributed_dict_node::NodeAddress;
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DistributedDictPacket {
-    HopLimitUpdate { requested_hop_limit: u8 },
+    Hello { source: NodeAddress },
 }
 
 impl fmt::Display for DistributedDictPacket {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            DistributedDictPacket::HopLimitUpdate {
-                requested_hop_limit,
-            } => {
+            DistributedDictPacket::Hello { source } => {
                 write!(
                     f,
-                    "HopLimitUpdate{{requested_hop_limit:{requested_hop_limit}}}",
+                    "Hello{{source:{source}}}",
                 )
             }
         }

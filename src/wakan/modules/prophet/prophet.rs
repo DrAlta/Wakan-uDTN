@@ -197,12 +197,6 @@ impl ProphetNode {
         from: &NodeId,
         _version: u8,
     ) {
-        let n = self.neighbor_mut(from);
-        n.last_hello = now;
-        n.last_contact = now;
-        if n.phase == NeighborPhase::Idle {
-            n.phase = NeighborPhase::HelloExchanged;
-        }
         update_delivery_pred(
             &mut self.preds,
             &mut self.last_encounter,
@@ -210,6 +204,13 @@ impl ProphetNode {
             from,
             &self.cfg,
         );
+
+        let n = self.neighbor_mut(from);
+        n.last_hello = now;
+        n.last_contact = now;
+        if n.phase == NeighborPhase::Idle {
+            n.phase = NeighborPhase::HelloExchanged;
+        }
     }
 
     fn handle_rib_dict(
@@ -218,12 +219,6 @@ impl ProphetNode {
         from: &NodeId,
         dict: &[NodeId],
     ) {
-        let n = self.neighbor_mut(from);
-        n.last_contact = now;
-        n.rib_dict = dict.to_vec();
-        if n.phase == NeighborPhase::HelloExchanged {
-            n.phase = NeighborPhase::RibDictSent;
-        }
         update_delivery_pred(
             &mut self.preds,
             &mut self.last_encounter,
@@ -231,6 +226,13 @@ impl ProphetNode {
             from,
             &self.cfg,
         );
+
+        let n = self.neighbor_mut(from);
+        n.last_contact = now;
+        n.rib_dict = dict.to_vec();
+        if n.phase == NeighborPhase::HelloExchanged {
+            n.phase = NeighborPhase::RibDictSent;
+        }
     }
 
     fn handle_rib(
@@ -239,17 +241,6 @@ impl ProphetNode {
         from: &NodeId,
         entries: &[(u16, f64)],
     ) {
-        let n = self.neighbor_mut(from);
-        n.last_contact = now;
-
-        // rebuild neighbor rib
-        n.rib.clear();
-        for (idx, p) in entries.iter() {
-            if let Some(nid) = n.rib_dict.get(*idx as usize) {
-                n.rib.insert(nid.clone(), *p);
-            }
-        }
-
         update_delivery_pred(
             &mut self.preds,
             &mut self.last_encounter,
@@ -258,18 +249,31 @@ impl ProphetNode {
             &self.cfg,
         );
 
-        // apply transitivity
+        let neighbor_rib = {
+            let n = self.neighbor_mut(from);
+            n.last_contact = now;
+
+            n.rib.clear();
+            for (idx, p) in entries.iter() {
+                if let Some(nid) = n.rib_dict.get(*idx as usize) {
+                    n.rib.insert(nid.clone(), *p);
+                }
+            }
+
+            if n.phase == NeighborPhase::RibDictSent {
+                n.phase = NeighborPhase::RibSent;
+            }
+
+            n.rib.clone()
+        };
+
         update_transitive(
             &mut self.preds,
             from,
-            &n.rib,
+            &neighbor_rib,
             self.cfg.beta,
             &self.id,
         );
-
-        if n.phase == NeighborPhase::RibDictSent {
-            n.phase = NeighborPhase::RibSent;
-        }
     }
 
     fn handle_bundle_offer(
@@ -278,9 +282,6 @@ impl ProphetNode {
         from: &NodeId,
         bundles: &[BundleId],
     ) -> Vec<BundleId> {
-        let n = self.neighbor_mut(from);
-        n.last_contact = now;
-
         update_delivery_pred(
             &mut self.preds,
             &mut self.last_encounter,
@@ -288,6 +289,14 @@ impl ProphetNode {
             from,
             &self.cfg,
         );
+
+        {
+            let n = self.neighbor_mut(from);
+            n.last_contact = now;
+            if n.phase == NeighborPhase::RibSent {
+                n.phase = NeighborPhase::OffersExchanged;
+            }
+        }
 
         let mut accepted = Vec::new();
         for bid in bundles {
@@ -299,10 +308,6 @@ impl ProphetNode {
             }
         }
 
-        if n.phase == NeighborPhase::RibSent {
-            n.phase = NeighborPhase::OffersExchanged;
-        }
-
         accepted
     }
 
@@ -312,9 +317,11 @@ impl ProphetNode {
         from: &NodeId,
         accepted: &[BundleId],
     ) {
-        let n = self.neighbor_mut(from);
-        n.last_contact = now;
-        n.accepted_bundles.extend(accepted.iter().copied());
+        {
+            let n = self.neighbor_mut(from);
+            n.last_contact = now;
+            n.accepted_bundles.extend(accepted.iter().copied());
+        }
 
         update_delivery_pred(
             &mut self.preds,
@@ -331,8 +338,10 @@ impl ProphetNode {
         from: &NodeId,
         bundle: &Bundle,
     ) {
-        let n = self.neighbor_mut(from);
-        n.last_contact = now;
+        {
+            let n = self.neighbor_mut(from);
+            n.last_contact = now;
+        }
 
         update_delivery_pred(
             &mut self.preds,
