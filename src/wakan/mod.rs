@@ -1,11 +1,12 @@
 pub mod modules;
-mod structs;
-pub use structs::{
+mod traits;
+pub use traits::{Cluster, Frontend, Parent, WirelessNode};
+pub mod util;
+mod wakan_sim;
+pub use wakan_sim::{
     range::{find_least_error_among_all, Case, Range},
     Graph, Node, NodeId, Radio, RawNode, Transmission, WakamSim,
 };
-mod traits;
-pub use traits::{Cluster, Frontend, Parent, WirelessNode};
 mod wireless_nodes;
 //nodes amd packets
 pub use wireless_nodes::{

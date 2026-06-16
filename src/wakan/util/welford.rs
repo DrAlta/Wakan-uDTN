@@ -12,10 +12,26 @@ impl<T> Welford<T> {
         Self{ count, mean, m2 }
     }
 }
-impl<T: Clone + core::ops::AddAssign + core::ops::Sub<Output=T> + core::ops::Mul<Output=T> + core::ops::Div<Output=T>> Welford<T> 
+impl<T: Clone + core::ops::AddAssign + core::ops::SubAssign + core::ops::Sub<Output=T> + core::ops::Mul<Output=T> + core::ops::Div<Output=T> + std::cmp::PartialOrd> Welford<T> 
 where u8: Into<T>
 {
+    pub fn update(&mut self, x: T) {
+        self.count += 1_u8.as_a::<T>();
+        if self.mean <= x{
+            let delta = x.clone() - self.mean.clone();
+            self.mean += delta.clone() / self.count.clone();
+            let delta2 = x - self.mean.clone();
+            self.m2 += delta * delta2;
+        } else {
+            let delta =  self.mean.clone() - x.clone();
+            self.mean -= delta.clone() / self.count.clone();
+            let delta2 = self.mean.clone() - x;
+            self.m2 += delta * delta2;
+        }
+    }
 
+/*
+the other version should be functinaly equalant but avoid the subtraction with overflow then T is unsighed
     pub fn update(&mut self, x: T) {
         self.count += 1_u8.as_a::<T>();
         let delta = x.clone() - self.mean.clone();
@@ -23,6 +39,7 @@ where u8: Into<T>
         let delta2 = x - self.mean.clone();
         self.m2 += delta * delta2;
     }
+*/
 }
 impl<T: Clone> Welford<T> {
 

@@ -1,0 +1,4 @@
+mod exponentially_weighted_moving_average;
+pub use exponentially_weighted_moving_average::ExponentiallyWeightedMovingAverage;
+mod size_expander;
+pub use size_expander::size_expander;
