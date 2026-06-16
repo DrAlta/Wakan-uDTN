@@ -14,6 +14,16 @@ pub struct Graph<P, N: WirelessNode<P>> {
 }
 
 impl<
+        T:Into<BTreeMap<NodeId, Node<P, N>>>,
+        P: Ord + PartialEq + Eq + PartialOrd,
+        N: WirelessNode<P> + Ord + PartialEq + Eq + PartialOrd,
+    > From<T> for Graph<P, N> {
+        fn from(value: T) -> Self {
+            Graph { nodes: value.into() }
+        }
+    }
+
+impl<
         P: Ord + PartialEq + Eq + PartialOrd,
         N: WirelessNode<P> + Ord + PartialEq + Eq + PartialOrd,
     > Graph<P, N>
@@ -91,6 +101,9 @@ impl<
 }
 
 impl<P, N: WirelessNode<P>> Graph<P, N> {
+    pub fn new(nodes:BTreeMap<NodeId, Node<P, N>> ) -> Self {
+        Graph { nodes }
+    }
     pub fn from_raw_nodes(raw_nodes: Vec<RawNode>) -> Self {
         let mut nodes_map: HashMap<NodeId, Node<P, N>> = HashMap::new();
 

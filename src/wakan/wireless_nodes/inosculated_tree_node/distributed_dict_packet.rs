@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::wakan::wireless_nodes::distributed_dict_node::NodeAddress;
+use crate::wakan::wireless_nodes::inoscul_node::NodeAddress;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DistributedDictPacket {

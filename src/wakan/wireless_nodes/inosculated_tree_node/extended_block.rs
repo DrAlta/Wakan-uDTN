@@ -1,4 +1,4 @@
-use crate::wakan::wireless_nodes::distributed_dict_node::{StartOfAddressRange, NodeAddress};
+use crate::wakan::wireless_nodes::inoscul_node::{StartOfAddressRange, NodeAddress};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct ExtendedBlock {

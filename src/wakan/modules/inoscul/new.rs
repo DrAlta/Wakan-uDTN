@@ -1,42 +1,17 @@
-use std::{array, collections::BTreeMap};
+use std::array;
 
-use crate::wakan::wireless_nodes::distributed_dict_node::{
-    Block, DistributedDict, ExtendedBlock, NodeAddress, Path, ROOT_SIZE, LEVELS, LEVEL_BUCKETS,
-    StartOfAddressRange,
+use crate::wakan::wireless_nodes::inoscul_node::{
+    Block, DistributedDict, ExtendedBlock, NodeAddress
 };
+use crate::wakan::wireless_nodes::inoscul_node::inoscul::StartOfAddressRange;
 
 impl DistributedDict {
-    pub fn new(canopy_start: StartOfAddressRange) -> Self {
+    pub fn new(my_address: NodeAddress) -> Self {
         Self {
-            root: array::from_fn(|_| Block::default()),
-            levels: array::from_fn(|_| array::from_fn(|_| (0u64, Block::default()))),
-            canopy: canopy_start,
-            tracked_nodes: BTreeMap::new(),
+            levels: array::from_fn(|_| array::from_fn(|_| Block::default())),
+            my_address,
             extended_blocks: Vec::new(),
         }
-    }
-
-    pub fn add_root_owner(&mut self, idx: usize, owner: NodeAddress) {
-        if idx < ROOT_SIZE {
-            self.root[idx].add_owner(owner);
-        }
-    }
-
-    pub fn add_level_owner(
-        &mut self,
-        level: usize,
-        idx: usize,
-        start: StartOfAddressRange,
-        owner: NodeAddress,
-    ) {
-        if level < LEVELS && idx < LEVEL_BUCKETS {
-            self.levels[level][idx].0 = start;
-            self.levels[level][idx].1.add_owner(owner);
-        }
-    }
-
-    pub fn add_tracked_node(&mut self, node: NodeAddress, path: Path) {
-        self.tracked_nodes.insert(node, path);
     }
 
     pub fn add_extended_block(

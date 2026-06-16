@@ -5,3 +5,7 @@ pub use lahar_packet::LaharPacket;
 
 #[cfg(test)]
 mod tests;
+
+pub struct InosculatedTreeNode {}
+
+pub enum InosculatedTreePacket {}

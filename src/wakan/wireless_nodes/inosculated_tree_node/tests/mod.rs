@@ -1,9 +1,10 @@
     use qol::assert_specimen;
     use std::collections::BTreeMap;
 
-    use crate::wakan::{NodeId, Radio, WirelessNode};
+    use crate::wakan::wireless_nodes::inoscul_node::inoscul::StartOfAddressRange;
+
+
     use super::*;
-    use crate::wakan::modules::lahar_routing::{LaharRouting, DEFAULT_HOP_LIMIT, MIN_BEACON_INTERVAL};
     #[test]
     fn find_test() {
         fn find(
@@ -33,16 +34,6 @@
         assert_specimen!(find(&overdrive, 17), Some(&Path::from_raw(vec![100])));
     }
 
-    #[test]
-    fn flags_have_capacity() {
-        assert!((LEVEL_BUCKETS - 1) as u128 <= u128::MAX);
-    }
-
-    #[test]
-    fn canopy_offline() {
-        let distributed_dict = DistributedDict::new(0);
-        assert!(distributed_dict.find_next_path(42).is_none());
-    }
 
     #[test]
     fn root_fallback() {

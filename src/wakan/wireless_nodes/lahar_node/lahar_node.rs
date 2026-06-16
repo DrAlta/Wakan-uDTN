@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::wakan::{NodeId, Radio, RecievedTime, Time, Transmission, WirelessNode,};
-use crate::wakan::modules::LaharRouting;
+use crate::wakan::modules::lahar_routing::LaharRouting;
 use crate::wakan::wireless_nodes::lahar_node::LaharPacket;
 
 

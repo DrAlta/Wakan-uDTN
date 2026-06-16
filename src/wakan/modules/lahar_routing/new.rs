@@ -1,4 +1,4 @@
-use crate::wakan::modules::BeaconThrottling;
+use crate::wakan::modules::beacon_throttling::BeaconThrottling;
 use crate::wakan::modules::lahar_routing::{LaharRouting, DEFAULT_HOP_LIMIT, MIN_BEACON_INTERVAL};
 
 impl LaharRouting {

@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use crate::wakan::wireless_nodes::distributed_dict_node::{DistributedDict, DistributedDictPacket};
+use crate::wakan::wireless_nodes::inoscul_node::{DistributedDict, DistributedDictPacket};
 use crate::wakan::{NodeId, Radio, RecievedTime, Time, Transmission, WirelessNode};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

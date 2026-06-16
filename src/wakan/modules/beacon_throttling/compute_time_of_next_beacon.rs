@@ -1,5 +1,6 @@
 #![allow(dead_code)]
-use crate::wakan::{Time, modules::{BeaconThrottling, beacon_throttling::HLU_SMOOTHING_DENOMINATOR}};
+use crate::wakan::Time;
+use super::{BeaconThrottling, HLU_SMOOTHING_DENOMINATOR};
 
 impl<const TARGET_INTERVAL: Time, const MIN_BEACON_INTERVAL: Time> BeaconThrottling<TARGET_INTERVAL, MIN_BEACON_INTERVAL> {
     pub fn compute_time_of_next_beacon(&mut self) {

@@ -1,4 +1,5 @@
-use crate::wakan::{Time, modules::BeaconThrottling};
+use crate::wakan::Time;
+use super::BeaconThrottling;
 
 
 impl<const TARGET_INTERVAL: Time, const MIN_BEACON_INTERVAL: Time> BeaconThrottling<TARGET_INTERVAL, MIN_BEACON_INTERVAL> {

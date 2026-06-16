@@ -1,6 +1,6 @@
 //@ if `node` is a short from `neighbor` to `neighbor's neighbor`
 // then
-// `node` contribies `neighbor`'s contribution of shortest paths to `node` + 1
+// `node` contributs `neighbor`'s contribution of shortest paths to `node` + 1
 // to
 // `neighbor's neighbor` @
 
@@ -9,11 +9,11 @@
 // then
 // <C> contribites <A>'s contribution to all <D>, that are not <A> or <B>, that <C> links to
 
-// the above hand problesm with loops forming
+// the above had problemss with loops forming
 
 // how about we contribe to the nodes on the other side of the tree?
-// i.e. we contribute are perents to are children and childrens to are parent
-// are children won't contribe ours back up to us
+// i.e. we contribute our perents to our children and childrens to our parent
+// our children won't contribe ours back up to us
 // packet cantains the contributes that take from there tree neighbors
 // if can ingore the contribution it takes from us if it is our parent
 

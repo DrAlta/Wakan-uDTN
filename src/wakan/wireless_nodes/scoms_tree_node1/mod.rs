@@ -13,8 +13,8 @@
 //!
 //! that means that if the low id they know of if throur us we won't find it
 //!
-//! that means is we are the parent of all are tree neighbors then are lowest known id
-//! will be lower than any id we know are neighbors know about
+//! that means if we are the parent of all our tree neighbors then our lowest known id
+//! will be lower than any id we know our neighbors know about
 mod find_lowest_id_lowest_accessable_thru_neighbor;
 pub use find_lowest_id_lowest_accessable_thru_neighbor::find_lowest_id_lowest_accessable_thru_neighbor;
 mod gen_next_heartbeat_time;

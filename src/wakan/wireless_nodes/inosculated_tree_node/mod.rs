@@ -15,28 +15,12 @@ this has the advantage as a node only needs minimum amount of memory to particip
 
 //! mini version 4*4*4*4= 256
 //!
-mod block;
-pub use block::Block;
-mod distributed_dict;
-pub use distributed_dict::DistributedDict;
-mod distributed_dict_node;
-pub use distributed_dict_node::DistributedDictNode;
-mod distributed_dict_packet;
-pub use distributed_dict_packet::DistributedDictPacket;
-mod extended_block;
-pub use extended_block::ExtendedBlock;
-mod path;
-pub use path::Path;
-// public
-pub type NodeAddress = u64;
+use crate::wakan::modules::{
+    inoscul,
+    undernet,
+    sparce_over_undernet, // sparce_over_undernet use used for the bucket overlays
+};
 
-#[cfg(test)]
-mod tests;
+pub struct InosculatedTreeNode {}
 
-// private
-type StartOfAddressRange = u64;
-
-const CROWN_SIZE: u64 = 128;
-const ROOT_SIZE: usize = 256;
-const LEVELS: usize = 7;
-const LEVEL_BUCKETS: usize = 128;
+pub enum InosculatedTreePacket {}
