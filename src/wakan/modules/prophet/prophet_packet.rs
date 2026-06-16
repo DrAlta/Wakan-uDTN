@@ -2,7 +2,6 @@ use crate::wakan::NodeId;
 
 use super::{Bundle, BundleId};
 
-
 #[derive(Debug, Clone)]
 pub enum ProphetPacket {
     Hello {

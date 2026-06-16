@@ -40,25 +40,25 @@ impl Node {
 ///use wakan_sim::wakan::DistributedDict;
 
 fn main() {
-/*
-    let node = DistributedDict::new(0x0100_0000);
+    /*
+        let node = DistributedDict::new(0x0100_0000);
 
-    // Query
-    if let Some(path) = node.find_next_path(0x0300_0000_0000_0003) {
-        let first_hop = path.first_hop();
-        println!("Next hop toward target: {first_hop:?}",);
-        /*
-        if let Some(hop) = first_hop {
+        // Query
+        if let Some(path) = node.find_next_path(0x0300_0000_0000_0003) {
+            let first_hop = path.first_hop();
+            println!("Next hop toward target: {first_hop:?}",);
+            /*
+            if let Some(hop) = first_hop {
 
-            if node.neighbors.contains(&hop) {
-                 println!("which is a neighbor");
-            } else {
-                 println!("which is not a neighbor");
+                if node.neighbors.contains(&hop) {
+                     println!("which is a neighbor");
+                } else {
+                     println!("which is not a neighbor");
+                }
             }
+            */
+        } else {
+            println!("No path known or node offline in canopy");
         }
-        */
-    } else {
-        println!("No path known or node offline in canopy");
-    }
-*/
+    */
 }

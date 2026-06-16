@@ -4,8 +4,8 @@ use macroquad::prelude::*;
 use qol::logy;
 
 use crate::{
-    tools::detect_cycles::detect_cycles_with_roots,
     frontends::util::{draw_graph_edges, draw_graph_nodes, draw_parent_visuals},
+    tools::detect_cycles::detect_cycles_with_roots,
     wakan::{Parent, Time, WakamSim, WirelessNode},
 };
 

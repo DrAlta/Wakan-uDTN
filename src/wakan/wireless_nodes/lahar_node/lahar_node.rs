@@ -1,9 +1,8 @@
 use std::rc::Rc;
 
-use crate::wakan::{NodeId, Radio, RecievedTime, Time, Transmission, WirelessNode,};
 use crate::wakan::modules::lahar_routing::LaharRouting;
 use crate::wakan::wireless_nodes::lahar_node::LaharPacket;
-
+use crate::wakan::{NodeId, Radio, RecievedTime, Time, Transmission, WirelessNode};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LaharNode {
@@ -23,7 +22,9 @@ impl WirelessNode<LaharPacket> for LaharNode {
 
         for (_, packet, _) in recieved_packets.into_iter() {
             match packet.as_ref() {
-                LaharPacket::HopLimitUpdate { requested_hop_limit } => {
+                LaharPacket::HopLimitUpdate {
+                    requested_hop_limit,
+                } => {
                     self.lahar_routing
                         .handle_hop_limit_update_packet(*requested_hop_limit, now);
                 }
@@ -33,11 +34,23 @@ impl WirelessNode<LaharPacket> for LaharNode {
         if self.need_to_broadcast_hlu {
             self.need_to_broadcast_hlu = false;
             let requested_hop_limit = self.lahar_routing.hop_limit().saturating_sub(1).max(1);
-            send_hop_limit_update_packet(now, requested_hop_limit,&mut transmissions, &mut self.lahar_routing, 0.into())
+            send_hop_limit_update_packet(
+                now,
+                requested_hop_limit,
+                &mut transmissions,
+                &mut self.lahar_routing,
+                0.into(),
+            )
         } else if self.lahar_routing.ready_to_beat(now) {
             let requested_hop_limit = self.lahar_routing.hop_limit().saturating_sub(1);
             if requested_hop_limit > 0 {
-                send_hop_limit_update_packet(now, requested_hop_limit, &mut transmissions, &mut self.lahar_routing, 0.into())
+                send_hop_limit_update_packet(
+                    now,
+                    requested_hop_limit,
+                    &mut transmissions,
+                    &mut self.lahar_routing,
+                    0.into(),
+                )
             }
         }
 
@@ -58,12 +71,14 @@ fn send_hop_limit_update_packet(
     requested_hop_limit: u8,
     transmissions: &mut Vec<Transmission<LaharPacket>>,
     lahar_routing: &mut LaharRouting,
-    radio: Radio   ){
+    radio: Radio,
+) {
     transmissions.push(Transmission::new(
         now + 1,
-        LaharPacket::HopLimitUpdate { requested_hop_limit },
+        LaharPacket::HopLimitUpdate {
+            requested_hop_limit,
+        },
         radio,
     ));
     lahar_routing.compute_time_of_next_beacon();
-
 }

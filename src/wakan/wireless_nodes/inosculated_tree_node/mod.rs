@@ -17,8 +17,8 @@ this has the advantage as a node only needs minimum amount of memory to particip
 //!
 use crate::wakan::modules::{
     inoscul,
-    undernet,
     sparce_over_undernet, // sparce_over_undernet use used for the bucket overlays
+    undernet,
 };
 
 pub struct InosculatedTreeNode {}

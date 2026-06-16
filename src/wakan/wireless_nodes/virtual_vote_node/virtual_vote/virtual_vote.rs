@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::{Set, wakan::wireless_nodes::virtual_vote_node::MIN_NEEDED_TO_DROP};
+use crate::{wakan::wireless_nodes::virtual_vote_node::MIN_NEEDED_TO_DROP, Set};
 
 pub enum HandlePacketReturn<MessageId, NodeAddress> {
     AtEase,

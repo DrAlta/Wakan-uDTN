@@ -36,7 +36,12 @@ fn update_delivery_pred(
     last_encounter.insert(host.clone(), now);
 }
 
-fn age_preds(preds: &mut HashMap<NodeId, f64>, last_age_update: &mut Time, now: Time, cfg: &ProphetConfig) {
+fn age_preds(
+    preds: &mut HashMap<NodeId, f64>,
+    last_age_update: &mut Time,
+    now: Time,
+    cfg: &ProphetConfig,
+) {
     if now <= *last_age_update {
         return;
     }
@@ -161,7 +166,9 @@ impl ProphetNode {
     }
 
     fn neighbor_mut(&mut self, nid: &NodeId) -> &mut NeighborState {
-        self.neighbors.entry(nid.clone()).or_insert_with(NeighborState::new)
+        self.neighbors
+            .entry(nid.clone())
+            .or_insert_with(NeighborState::new)
     }
 
     pub fn create_bundle(&mut self, now: Time, dst: NodeId) -> Bundle {
@@ -191,12 +198,7 @@ impl ProphetNode {
         (dict, entries)
     }
 
-    fn handle_hello(
-        &mut self,
-        now: Time,
-        from: &NodeId,
-        _version: u8,
-    ) {
+    fn handle_hello(&mut self, now: Time, from: &NodeId, _version: u8) {
         update_delivery_pred(
             &mut self.preds,
             &mut self.last_encounter,
@@ -213,12 +215,7 @@ impl ProphetNode {
         }
     }
 
-    fn handle_rib_dict(
-        &mut self,
-        now: Time,
-        from: &NodeId,
-        dict: &[NodeId],
-    ) {
+    fn handle_rib_dict(&mut self, now: Time, from: &NodeId, dict: &[NodeId]) {
         update_delivery_pred(
             &mut self.preds,
             &mut self.last_encounter,
@@ -235,12 +232,7 @@ impl ProphetNode {
         }
     }
 
-    fn handle_rib(
-        &mut self,
-        now: Time,
-        from: &NodeId,
-        entries: &[(u16, f64)],
-    ) {
+    fn handle_rib(&mut self, now: Time, from: &NodeId, entries: &[(u16, f64)]) {
         update_delivery_pred(
             &mut self.preds,
             &mut self.last_encounter,
@@ -311,12 +303,7 @@ impl ProphetNode {
         accepted
     }
 
-    fn handle_bundle_response(
-        &mut self,
-        now: Time,
-        from: &NodeId,
-        accepted: &[BundleId],
-    ) {
+    fn handle_bundle_response(&mut self, now: Time, from: &NodeId, accepted: &[BundleId]) {
         {
             let n = self.neighbor_mut(from);
             n.last_contact = now;
@@ -332,12 +319,7 @@ impl ProphetNode {
         );
     }
 
-    fn handle_data(
-        &mut self,
-        now: Time,
-        from: &NodeId,
-        bundle: &Bundle,
-    ) {
+    fn handle_data(&mut self, now: Time, from: &NodeId, bundle: &Bundle) {
         {
             let n = self.neighbor_mut(from);
             n.last_contact = now;

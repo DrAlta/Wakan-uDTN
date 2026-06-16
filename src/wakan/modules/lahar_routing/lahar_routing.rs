@@ -1,6 +1,6 @@
-use crate::wakan::Time;
 use crate::wakan::modules::beacon_throttling::BeaconThrottling;
 use crate::wakan::modules::lahar_routing::{MIN_BEACON_INTERVAL, TARGET_INTERVAL};
+use crate::wakan::Time;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LaharRouting {

@@ -1,10 +1,11 @@
-use crate::wakan::Time;
 use super::BeaconThrottling;
+use crate::wakan::Time;
 
-impl<const TARGET_INTERVAL: Time, const MIN_BEACON_INTERVAL: Time> BeaconThrottling<TARGET_INTERVAL, MIN_BEACON_INTERVAL> {
+impl<const TARGET_INTERVAL: Time, const MIN_BEACON_INTERVAL: Time>
+    BeaconThrottling<TARGET_INTERVAL, MIN_BEACON_INTERVAL>
+{
     pub fn handle_beacon(&mut self, now: Time) {
         // update adjusted beacon interval
-
 
         let current_interval = now - self.time_of_last_hlu_received;
 
@@ -21,13 +22,13 @@ impl<const TARGET_INTERVAL: Time, const MIN_BEACON_INTERVAL: Time> BeaconThrottl
         {
             let midpoint = (self.time_of_last_hlu_received + now) / 2;
 
-            let local_time = ((midpoint + self.adjusted_beacon_interval) - self.midnight) % (self.adjusted_beacon_interval * 2);
+            let local_time = ((midpoint + self.adjusted_beacon_interval) - self.midnight)
+                % (self.adjusted_beacon_interval * 2);
 
             let x = (((self.midnight + self.adjusted_beacon_interval) * 9) + local_time) / 10;
             self.midnight = x % TARGET_INTERVAL
         }
 
         self.time_of_last_hlu_received = now;
-
     }
 }
