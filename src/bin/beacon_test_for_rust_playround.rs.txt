@@ -1,0 +1,222 @@
+fn main(){
+    let mut a = BeaconThrottling::<4000, 2000>::new();
+    let mut b = BeaconThrottling::<4000, 2000>::new();
+    let mut c = BeaconThrottling::<4000, 2000>::new();
+    b.time_of_next_beacon = 754;
+    c.time_of_next_beacon = 754 + 356;
+    let mut time_line = Vec::new();
+    let mut todo = Vec::new();
+        a.compute_time_of_next_beacon();
+        let next_a = a.time_of_next_beacon;
+        b.compute_time_of_next_beacon();
+        let next_b = b.time_of_next_beacon;
+        c.compute_time_of_next_beacon();
+        let next_c = c.time_of_next_beacon;
+        todo.push((next_a, 'a'));
+        todo.push((next_b, 'b'));
+        todo.push((next_c, 'c'));
+    let foo = 9900_000;
+    for end in [foo, foo + 80_000]{
+        time_line = Vec::new();
+        loop {
+            a.compute_time_of_next_beacon();
+            let next_a = a.time_of_next_beacon;
+            b.compute_time_of_next_beacon();
+            let next_b = b.time_of_next_beacon;
+            c.compute_time_of_next_beacon();
+            let next_c = c.time_of_next_beacon;
+            todo.push((next_a, 'a'));
+            todo.push((next_b, 'b'));
+            todo.push((next_c, 'c'));
+            todo.sort_by(|a,b| b.0.cmp(&a.0));
+            //println!("{todo:?}");
+            for _ in 0..3{
+                let (t,y) = todo.pop().unwrap();
+                if y =='a' {
+                    a.handle_self_beacon(t);
+                    b.handle_remote_beacon(t);
+                    c.handle_remote_beacon(t);
+                } else if y == 'b' {
+                    b.handle_self_beacon(t);
+                    a.handle_remote_beacon(t);
+                    c.handle_remote_beacon(t);
+                } else {
+                    c.handle_self_beacon(t);
+                    a.handle_remote_beacon(t);
+                    b.handle_remote_beacon(t);
+                }
+                time_line.push((t,y));
+            }
+            if next_a.max(next_b) > end {
+                break;
+            }
+        }
+    }
+    time_line.sort_by_key(|a| a.0);
+//    println!("+6");
+    let mut iter = time_line.into_iter();
+    let mut lasttime = iter.next().unwrap().0;
+    for (time, node) in iter {
+        let between = time - lasttime;
+        lasttime = time;
+      //  for _ in 1 .. (between/500) {
+        //    print!("-");
+        //}
+        print!("{node} {between}")
+    }
+
+}
+
+pub trait AsA {
+    fn as_a<O>(self) ->O
+    where Self: Into<O>{
+        self.into()
+    }
+}
+impl<I> AsA for I {
+}
+pub type Time = i64;
+
+/////////////////////////////////////////////////////////
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BeaconThrottling<const TARGET_INTERVAL: Time, const MIN_BEACON_INTERVAL: Time> {
+    // Timestamp of the last received HLU packet that either increased or confirmed the hop_limit.
+    pub time_of_last_hlu_received: Time,
+    // Timestamp of the last time this node broadcast an HLU packet.
+    pub time_of_last_hlu_broadcast: Time,
+    // EMA of receiving HLU packet that either increased or confirmed the hop_limit
+    pub running_over_target_interval: i16,
+    pub running_under_target_interval: i16,
+    // the offset from the clock that this nodes heartbeats should be broadcart at.
+    pub midnight: i32,
+
+    pub adjusted_beacon_interval: Time,
+
+    pub time_of_next_beacon: Time,
+}
+impl<const TARGET_INTERVAL: Time, const MIN_BEACON_INTERVAL: Time> BeaconThrottling<TARGET_INTERVAL, MIN_BEACON_INTERVAL> {
+    pub fn compute_time_of_next_beacon(&mut self) {
+//        let diff =   running_over_target_interval as i64 - running_under_target_interval as i64;
+        let delta = self.running_over_target_interval.max(self.running_under_target_interval) as Time;
+        println!("self.running_under_target_interval: {} self.running_over_target_interval: {}", self.running_under_target_interval, self.running_over_target_interval);
+        match self.running_under_target_interval.cmp(&self.running_over_target_interval) {
+            std::cmp::Ordering::Less => {
+                //mean is greater than target interval so we need to speed up
+                self.adjusted_beacon_interval -= delta;
+                println!("interval to long self.adjusted_beacon_interval: self.adjusted_beacon_interval:{}", self.adjusted_beacon_interval);
+            },
+            std::cmp::Ordering::Equal => (),
+            std::cmp::Ordering::Greater => {
+                //mean is less than target interval so we need to slow down
+                self.adjusted_beacon_interval += delta;
+                println!("interval to short self.adjusted_beacon_interval: {}", self.adjusted_beacon_interval);
+            },
+        }
+        if self.adjusted_beacon_interval >= TARGET_INTERVAL * 3 {
+            //panic!("adjusted interval is way to long for two nodes");
+        }
+        // we should always wait at least the minimum between beacons
+        if self.adjusted_beacon_interval < MIN_BEACON_INTERVAL {
+            self.adjusted_beacon_interval = MIN_BEACON_INTERVAL;
+        }
+        let last_beacon = self.time_of_last_hlu_received.max(self.time_of_last_hlu_broadcast);
+
+        let mut next_strike = last_beacon + self.adjusted_beacon_interval;
+        if self.midnight < 0 {
+            next_strike = next_strike.saturating_sub(self.midnight.abs() as Time);
+        } else {
+            next_strike = next_strike.saturating_add(self.midnight as Time);
+        };
+        self.midnight = 0;
+        let nsa = last_beacon + MIN_BEACON_INTERVAL + MIN_BEACON_INTERVAL;
+//println!("next_strike: {next_strike}, nsa {nsa}\n             {}", next_strike.max(nsa));
+        self.time_of_next_beacon = next_strike.max(nsa);
+//println!(" adjusted_beacon_interval: {}", self.adjusted_beacon_interval);
+            }
+}
+impl<const TARGET_INTERVAL: Time, const MIN_BEACON_INTERVAL: Time> BeaconThrottling<TARGET_INTERVAL, MIN_BEACON_INTERVAL> {
+    pub fn handle_self_beacon(&mut self, now: Time) {
+        self.handle_beacon_i(now);
+        self.time_of_last_hlu_broadcast = now;
+    }
+    pub fn handle_remote_beacon(&mut self, now: Time) {
+        if
+            // if the least recaives HLU was the precessor to our heartbead
+            self.time_of_last_hlu_broadcast > self.time_of_last_hlu_received
+            /*
+            &&
+            // and the successor if not more that 4 mean intervals after precessor. 
+            // 1 is when we expt use to heat beat then 2 is when we excpt our succesor 
+            // but more that 4 and we assumes we just missed the HLU so don't update
+            now <= self.time_of_last_hlu_received + (self.hlu_interval_welford * 4)
+            */
+            //&& (now % 13) !=0
+        {
+            //println!("adjusting midnight");
+            let midpoint = (self.time_of_last_hlu_received + now) / 2;
+
+
+            if midpoint < self.time_of_last_hlu_broadcast {
+                let delta = (self.time_of_last_hlu_broadcast - midpoint).min(TARGET_INTERVAL / 4);
+                //self.midnight = -(delta/4) as i32;
+                self.adjusted_beacon_interval -= delta/4;
+            } else {
+                let delta =  (midpoint - self.time_of_last_hlu_broadcast).min(TARGET_INTERVAL / 4);
+                //self.midnight = (delta/4) as i32;
+                self.adjusted_beacon_interval += delta/4;
+                //panic!("we broadcasted too late");
+            };
+        }
+        self.handle_beacon_i(now);
+        self.time_of_last_hlu_received = now;
+    }
+    pub fn handle_beacon_i(&mut self, now: Time) {
+        let last_beacon = self.time_of_last_hlu_received.max(self.time_of_last_hlu_broadcast);
+        // update adjusted beacon interval
+        if now < last_beacon {
+            panic!("now before last beacon");
+        }
+
+        let current_interval = now - last_beacon;
+        print!("current_interval: {current_interval} ");
+
+        let diff = current_interval.abs_diff(TARGET_INTERVAL) as i16;
+        if current_interval > TARGET_INTERVAL {
+            self.running_over_target_interval= ((self.running_over_target_interval * 3) + diff) /4;
+            self.running_under_target_interval= (self.running_under_target_interval * 3) /4;
+        } else if current_interval < TARGET_INTERVAL{
+            self.running_under_target_interval= ((self.running_under_target_interval * 3) + diff) /4;
+            self.running_over_target_interval= (self.running_over_target_interval * 3) /4;
+        } else {
+            self.running_over_target_interval= (self.running_over_target_interval * 3) /4;
+            self.running_under_target_interval= (self.running_under_target_interval * 3) /4;
+        }
+        // update midmight
+            println!("midnight: {}", self.midnight);
+    }
+}
+const HLU_SMOOTHING_DENOMINATOR: Time = 10;
+impl<const TARGET_INTERVAL: Time, const MIN_BEACON_INTERVAL: Time> BeaconThrottling<TARGET_INTERVAL, MIN_BEACON_INTERVAL> {
+    pub fn new() -> Self {
+        Self {
+            time_of_last_hlu_received: 0,
+            time_of_last_hlu_broadcast: 0,
+            running_over_target_interval: 0,
+            running_under_target_interval: 0,
+            midnight: 0,
+            adjusted_beacon_interval: TARGET_INTERVAL,
+            time_of_next_beacon: 0,
+        }
+    }
+}
+impl<const TARGET_INTERVAL: Time, const MIN_BEACON_INTERVAL: Time> BeaconThrottling<TARGET_INTERVAL, MIN_BEACON_INTERVAL> {
+    pub fn ready_to_beat(&self, now: Time) -> bool {
+        println!("{now} >= {}? {}", self.time_of_next_beacon, now >= self.time_of_next_beacon);
+        now >= self.time_of_next_beacon
+    }
+}
+impl<const TARGET_INTERVAL: Time, const MIN_BEACON_INTERVAL: Time> BeaconThrottling<TARGET_INTERVAL, MIN_BEACON_INTERVAL> {
+    pub fn set_time_of_next_beacon(&mut self, time: Time) {
+        self.time_of_next_beacon = time;
+    }
+}

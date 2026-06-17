@@ -7,7 +7,7 @@ impl LaharRouting {
         if requested_hop_limit < self.hop_limit {
             return;
         }
-        self.beacon_throttling.handle_beacon(now);
+        self.beacon_throttling.handle_remote_beacon(now);
         if requested_hop_limit > self.hop_limit {
             self.hop_limit = requested_hop_limit;
             self.beacon_throttling.set_time_of_next_beacon(now);

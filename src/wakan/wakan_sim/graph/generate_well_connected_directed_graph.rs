@@ -6,7 +6,7 @@ pub fn generate_well_connected_directed_graph<R: Rng>(
     mut a: Vec<NodeId>,
     rng: &mut R,
 ) -> HashMap<NodeId, HashSet<NodeId>> {
-    need_to_make_this_return_an_Graph()
+    //need_to_make_this_return_an_Graph()
     a.dedup();
     a.shuffle(rng);
     let mut graph: HashMap<NodeId, HashSet<NodeId>> =

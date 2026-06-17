@@ -6,12 +6,12 @@ pub struct BeaconThrottling<const TARGET_INTERVAL: Time, const MIN_BEACON_INTERV
     pub(super) time_of_last_hlu_received: Time,
     // Timestamp of the last time this node broadcast an HLU packet.
     pub time_of_last_hlu_broadcast: Time,
-    // EMA of receiving HLU packet that either increased or confirmed the hop_limit
-    pub(super) hlu_interval_welford: Welford<Time>,
-    // the offset from the clock that this nodes heartbeats should be broadcart at.
-    pub(super) midnight: i32,
 
     pub(super) adjusted_beacon_interval: Time,
 
     pub time_of_next_beacon: Time,
+
+    // these track the avergave interval between
+    pub running_over_target_interval: i16,
+    pub running_under_target_interval: i16,
 }

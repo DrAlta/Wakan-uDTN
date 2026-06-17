@@ -20,4 +20,7 @@ impl LaharRouting {
     pub fn set_time_of_next_beacon(&mut self, when: Time) {
         self.beacon_throttling.set_time_of_next_beacon(when);
     }
+    pub fn handle_seld_beacon(&mut self, now: Time) {
+        self.beacon_throttling.handle_self_beacon(now);
+    }
 }
