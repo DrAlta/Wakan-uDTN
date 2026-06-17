@@ -24,8 +24,13 @@ impl<const TARGET_INTERVAL: Time, const MIN_BEACON_INTERVAL: Time>
         if self.adjusted_beacon_interval < MIN_BEACON_INTERVAL {
             self.adjusted_beacon_interval = MIN_BEACON_INTERVAL;
         }
-        let next_strike =
-            self.time_of_last_hlu_broadcast + self.adjusted_beacon_interval + self.midnight;
+        let mut next_strike = self.time_of_last_hlu_broadcast + self.adjusted_beacon_interval;
+        if self.midnight < 0 {
+            next_strike = next_strike.saturating_sub(self.midnight.abs() as Time);
+        } else {
+            next_strike = next_strike.saturating_add(self.midnight as Time);
+        };
+        self.midnight = 0;
         self.time_of_next_beacon = next_strike;
     }
 }

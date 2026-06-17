@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::wakan::modules::lahar_routing::MIN_BEACON_INTERVAL;
 use crate::wakan::{NodeId, Radio, WirelessNode};

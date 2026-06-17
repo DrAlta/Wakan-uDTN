@@ -22,11 +22,12 @@ impl<const TARGET_INTERVAL: Time, const MIN_BEACON_INTERVAL: Time>
         {
             let midpoint = (self.time_of_last_hlu_received + now) / 2;
 
-            let local_time = ((midpoint + self.adjusted_beacon_interval) - self.midnight)
-                % (self.adjusted_beacon_interval * 2);
-
-            let x = (((self.midnight + self.adjusted_beacon_interval) * 9) + local_time) / 10;
-            self.midnight = x % TARGET_INTERVAL
+            let delta = ((self.time_of_last_hlu_broadcast.abs_diff(midpoint) * 9) / 10) as i32;
+            if midpoint < self.time_of_last_hlu_broadcast {
+                self.midnight = -delta;
+            } else {
+                self.midnight = delta;
+            };
         }
 
         self.time_of_last_hlu_received = now;

@@ -9,7 +9,7 @@ pub struct BeaconThrottling<const TARGET_INTERVAL: Time, const MIN_BEACON_INTERV
     // EMA of receiving HLU packet that either increased or confirmed the hop_limit
     pub(super) hlu_interval_welford: Welford<Time>,
     // the offset from the clock that this nodes heartbeats should be broadcart at.
-    pub(super) midnight: Time,
+    pub(super) midnight: i32,
 
     pub(super) adjusted_beacon_interval: Time,
 
