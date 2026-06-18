@@ -1,9 +1,8 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use crate::wakan::{
-    scoms_tree_node2::{ScomsTreeNode, MAX_AGE},
-    Time, SIM_SIZE,
-};
+use crate::wakan::scoms_tree_node2::{ScomsTreeNode, MAX_AGE};
+use crate::wakan_sim::{Time, SIM_SIZE};
+
 impl ScomsTreeNode {
     pub fn gen_next_heartbeat_time(&self, now: Time) -> Time {
         if self.id.0 as u64 == now % SIM_SIZE as u64 {

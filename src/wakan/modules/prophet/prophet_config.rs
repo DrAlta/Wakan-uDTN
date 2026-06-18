@@ -1,4 +1,4 @@
-use crate::wakan::Time;
+use crate::wakan_sim::Time;
 
 #[derive(Debug, Clone)]
 pub struct ProphetConfig {

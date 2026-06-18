@@ -2,10 +2,8 @@ use std::{collections::BTreeSet, rc::Rc};
 
 use qol::logy;
 
-use crate::wakan::{
-    wireless_nodes::flood_node::PacketId, FloodPacket, RecievedTime, Time, WirelessNode,
-};
-use crate::wakan_sim::{NodeId, Radio, Transmission};
+use crate::wakan::{wireless_nodes::flood_node::PacketId, FloodPacket};
+use crate::wakan_sim::{NodeId, Radio, RecievedTime, Time, Transmission, WirelessNode};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FloodNode {

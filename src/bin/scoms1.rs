@@ -1,11 +1,8 @@
 use macroquad::prelude::*;
 use std::env;
 
-use wakan_sim::wakan::{
-    scoms_tree_node1::{ScomsTreeNode, ScomsTreePacket},
-    SIM_SIZE,
-};
-use wakan_sim::wakan_sim::{Frontend, Graph, RawNode, WakamSim};
+use wakan_sim::wakan::scoms_tree_node1::{ScomsTreeNode, ScomsTreePacket};
+use wakan_sim::wakan_sim::{Frontend, Graph, RawNode, WakamSim, SIM_SIZE};
 
 #[macroquad::main("SCoMS v1 Sim")]
 pub async fn main() {

@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 use crate::wakan::modules::lahar_routing::LaharRouting;
-use crate::wakan::Time;
+use crate::wakan_sim::Time;
 
 impl LaharRouting {
     pub fn handle_hop_limit_update_packet(&mut self, requested_hop_limit: u8, now: Time) {

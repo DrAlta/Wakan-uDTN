@@ -4,8 +4,7 @@ use std::{
     rc::Rc,
 };
 
-use crate::wakan::{Time, WirelessNode};
-use crate::wakan_sim::{Node, NodeId, Radio, RawNode, Transmission};
+use crate::wakan_sim::{Node, NodeId, Radio, RawNode, Time, Transmission, WirelessNode};
 
 pub type Coord = (OrderedF32, OrderedF32);
 

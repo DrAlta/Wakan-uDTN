@@ -1,7 +1,7 @@
 use std::env;
 
-use wakan_sim::wakan::{FloodNode, FloodPacket, Time};
-use wakan_sim::wakan_sim::{Graph, RawNode, WakamSim};
+use wakan_sim::wakan::{FloodNode, FloodPacket};
+use wakan_sim::wakan_sim::{Graph, RawNode, Time, WakamSim};
 
 pub fn main() {
     let args: Vec<String> = env::args().collect();

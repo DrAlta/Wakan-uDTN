@@ -27,7 +27,7 @@ when a node has a HLU scheduled it looks for a opening in the bandwidth utilizat
 
 
 */
-use crate::wakan::Time;
+use crate::wakan_sim::Time;
 
 mod handle_hop_limit_update_packet;
 mod lahar_routing;

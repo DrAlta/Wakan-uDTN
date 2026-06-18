@@ -2,8 +2,7 @@ use std::collections::BTreeSet;
 
 use qol::logy;
 
-use crate::wakan::Time;
-use crate::wakan_sim::NodeId;
+use crate::wakan_sim::{NodeId, Time};
 
 use super::super::super::{ZillionsOfTreesNode, MAX_AGE};
 

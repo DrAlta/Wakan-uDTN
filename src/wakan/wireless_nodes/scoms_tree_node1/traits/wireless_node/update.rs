@@ -1,7 +1,9 @@
 use qol::logy;
 
+use crate::wakan_sim::Time;
+
 use super::super::super::{ScomsTreeNode, MAX_AGE};
-use crate::wakan::Time;
+
 impl ScomsTreeNode {
     pub fn update(&mut self, now: Time) {
         // cutoff is the limit for consider nodes offline if we haven't heard from them

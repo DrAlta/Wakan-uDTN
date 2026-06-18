@@ -1,7 +1,6 @@
 use qol::logy;
 
-use crate::wakan::Time;
-use crate::wakan_sim::Transmission;
+use crate::wakan_sim::{Time, Transmission};
 
 use super::super::super::{ScomsTreeNode, ScomsTreePacket, MAX_AGE};
 

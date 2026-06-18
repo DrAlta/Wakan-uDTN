@@ -1,7 +1,6 @@
 pub use macroquad::prelude::*;
 
-use crate::wakan::{Parent, WirelessNode};
-use crate::wakan_sim::Graph;
+use crate::wakan_sim::{Graph, Parent, WirelessNode};
 
 pub fn draw_parent_visuals<
     P: Ord + PartialOrd + Eq + PartialEq,

@@ -1,10 +1,9 @@
 use rand::prelude::*;
 use std::collections::{BTreeSet, HashMap};
 
-use crate::wakan::WirelessNode;
 use crate::wakan_sim::{
     graph::{util::SpiralCoords, Graph},
-    NodeId, RawNode,
+    NodeId, RawNode, WirelessNode,
 };
 
 impl<P, N: WirelessNode<P>> Graph<P, N> {

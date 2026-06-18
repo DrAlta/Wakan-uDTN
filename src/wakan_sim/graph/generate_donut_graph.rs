@@ -3,8 +3,7 @@ use std::collections::{BTreeSet, HashMap};
 use ghx_constrained_delaunay::types::Vertex as Point;
 use qol::{logy, PushOrInsert};
 
-use crate::wakan::WirelessNode;
-use crate::wakan_sim::{Graph, NodeId, RawNode};
+use crate::wakan_sim::{Graph, NodeId, RawNode, WirelessNode};
 
 impl<P, N: WirelessNode<P>> Graph<P, N> {
     pub fn generate_donut_graph(

@@ -1,7 +1,5 @@
-use crate::wakan::{
-    modules::approach::{Approach, ApproachPacket, ApproachPath},
-    Time,
-};
+use crate::wakan::modules::approach::{Approach, ApproachPacket, ApproachPath};
+use crate::wakan_sim::Time;
 
 impl<NodeAddress: Clone + Ord> Approach<NodeAddress> {
     pub fn receive_query_for_approach(

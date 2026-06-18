@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::wakan::WirelessNode;
-use crate::wakan_sim::{Node, NodeId};
+use crate::wakan_sim::{Node, NodeId, WirelessNode};
+
 #[derive(Deserialize, Serialize, Debug)]
 pub struct RawNode {
     pub id: NodeId,

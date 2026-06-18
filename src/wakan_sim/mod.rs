@@ -1,5 +1,3 @@
-mod frontend;
-pub use frontend::Frontend;
 pub mod graph;
 pub use graph::Graph;
 mod node;
@@ -10,9 +8,30 @@ mod radio;
 pub use radio::Radio;
 mod raw_node;
 pub use raw_node::RawNode;
+mod traits;
+pub use traits::{Cluster, Frontend, Parent, WirelessNode};
 mod wakan_sim;
 pub use wakan_sim::WakamSim;
-pub mod range;
 
 mod transmission;
 pub use transmission::Transmission;
+
+pub const SIM_SIZE: usize = 25;
+
+pub type Time = u64;
+
+pub type RecievedTime = Time;
+pub type ScheduledTransmitionTime = Time;
+
+/// This is the signature of the API to Scedual a PAcket for TRansmition
+pub fn schedule_transmission<Packet>(
+    // time comes fist as it is less stable than packet which could be attemtped to be transmitter at multiple times
+    when_to_transmit: ScheduledTransmitionTime,
+    packet: Packet,
+    transmitter: Radio,
+) -> Result<(), Packet> {
+    let _ = when_to_transmit;
+    let _ = packet;
+    let _ = transmitter;
+    todo!()
+}

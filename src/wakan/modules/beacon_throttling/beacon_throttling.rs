@@ -1,4 +1,4 @@
-use crate::wakan::{util::Welford, Time};
+use crate::wakan_sim::Time;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BeaconThrottling<const TARGET_INTERVAL: Time, const MIN_BEACON_INTERVAL: Time> {

@@ -1,4 +1,5 @@
-use crate::wakan::{modules::approach::ApproachPath, Time};
+use crate::wakan::modules::approach::ApproachPath;
+use crate::wakan_sim::Time;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ApproachPacket<NodeAddress> {

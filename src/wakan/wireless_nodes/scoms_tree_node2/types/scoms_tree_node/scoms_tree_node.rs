@@ -5,8 +5,8 @@ use std::{
 };
 
 use super::super::NeighborInfo;
-use crate::wakan::Time;
-use crate::wakan_sim::NodeId;
+
+use crate::wakan_sim::{NodeId, Time};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ScomsTreeNode {

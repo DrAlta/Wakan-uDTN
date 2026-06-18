@@ -1,10 +1,6 @@
-use crate::{
-    wakan::{
-        modules::approach::{Approach, ApproachHop, ApproachPacket, ApproachPath},
-        Time,
-    },
-    Set,
-};
+use crate::wakan::modules::approach::{Approach, ApproachHop, ApproachPacket, ApproachPath};
+use crate::wakan_sim::Time;
+use crate::Set;
 
 impl<NodeAddress: Clone + Ord> Approach<NodeAddress> {
     pub fn find_approach_for(

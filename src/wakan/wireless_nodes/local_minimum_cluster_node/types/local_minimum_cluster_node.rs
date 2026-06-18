@@ -4,8 +4,7 @@ use std::{
     hash::Hash,
 };
 
-use crate::wakan::Time;
-use crate::wakan_sim::NodeId;
+use crate::wakan_sim::{NodeId, Time};
 
 use super::NeighborInfo;
 

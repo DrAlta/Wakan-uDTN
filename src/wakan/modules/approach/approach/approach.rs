@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-use crate::{wakan::Time, Set};
+use crate::wakan_sim::Time;
+use crate::Set;
 
 pub struct Approach<NodeAddress> {
     pub node_id: NodeAddress,

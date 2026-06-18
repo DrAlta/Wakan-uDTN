@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 use super::BeaconThrottling;
-use crate::wakan::Time;
+use crate::wakan_sim::Time;
 
 impl<const TARGET_INTERVAL: Time, const MIN_BEACON_INTERVAL: Time>
     BeaconThrottling<TARGET_INTERVAL, MIN_BEACON_INTERVAL>

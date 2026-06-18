@@ -1,4 +1,4 @@
-use crate::wakan::Time;
+use crate::wakan_sim::Time;
 
 type T = Time;
 pub struct ExponentiallyWeightedMovingAverage<const NUMER: T, const DENOM: T> {

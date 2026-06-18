@@ -1,34 +1,11 @@
 pub mod modules;
-mod traits;
-pub use traits::{Cluster, Parent, WirelessNode};
 pub mod util;
 mod wireless_nodes;
 //nodes amd packets
-use crate::wakan_sim::Radio;
+
 pub use wireless_nodes::{
     scoms_tree_node1, scoms_tree_node2, BeepyNode, BeepyPacket, FloodNode, FloodPacket,
     InosculatedTreeNode, InosculatedTreePacket, LocalMinimumClusterNode, LocalMinimumClusterPacket,
     VirtualVoteNode, VirtualVotePacket, WakanNode, WakanPacket, ZillionsOfTreesNode,
     ZillionsOfTreesPacket,
 };
-
-// modules
-pub const SIM_SIZE: usize = 25;
-
-pub type Time = u64;
-
-pub type RecievedTime = Time;
-pub type ScheduledTransmitionTime = Time;
-
-/// This is the signature of the API to Scedual a PAcket for TRansmition
-pub fn schedule_transmission<Packet>(
-    // time comes fist as it is less stable than packet which could be attemtped to be transmitter at multiple times
-    when_to_transmit: ScheduledTransmitionTime,
-    packet: Packet,
-    transmitter: Radio,
-) -> Result<(), Packet> {
-    let _ = when_to_transmit;
-    let _ = packet;
-    let _ = transmitter;
-    todo!()
-}

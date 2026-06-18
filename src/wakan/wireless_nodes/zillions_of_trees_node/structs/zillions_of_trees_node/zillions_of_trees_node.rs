@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::wakan::{wireless_nodes::zillions_of_trees_node::structs::NeighborInfo, Time};
-use crate::wakan_sim::NodeId;
+use crate::wakan::wireless_nodes::zillions_of_trees_node::structs::NeighborInfo;
+use crate::wakan_sim::{NodeId, Time};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ZillionsOfTreesNode {

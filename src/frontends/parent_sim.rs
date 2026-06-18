@@ -3,12 +3,9 @@ use std::collections::BTreeSet;
 use macroquad::prelude::*;
 use qol::logy;
 
-use crate::wakan_sim::WakamSim;
-use crate::{
-    frontends::util::{draw_graph_edges, draw_graph_nodes, draw_parent_visuals},
-    tools::detect_cycles::detect_cycles_with_roots,
-    wakan::{Parent, Time, WirelessNode},
-};
+use crate::frontends::util::{draw_graph_edges, draw_graph_nodes, draw_parent_visuals};
+use crate::tools::detect_cycles::detect_cycles_with_roots;
+use crate::wakan_sim::{Parent, Time, WakamSim, WirelessNode};
 
 pub async fn tick_sim<
     P: std::fmt::Debug + Ord + PartialEq + Eq + PartialOrd,

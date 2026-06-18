@@ -3,8 +3,7 @@ use std::{collections::HashMap, i32, rc::Rc};
 use ordered_f32::OrderedF32;
 use qol::logy;
 
-use crate::wakan::{Time, WirelessNode};
-use crate::wakan_sim::{Graph, NodeId, Radio, Transmission};
+use crate::wakan_sim::{Graph, NodeId, Radio, Time, Transmission, WirelessNode};
 
 type ScheduledReceptionTime = Time;
 type ReceiverNodeId = NodeId;

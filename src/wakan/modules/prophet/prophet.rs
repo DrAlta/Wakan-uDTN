@@ -1,8 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::wakan::{RecievedTime, Time, WirelessNode};
-use crate::wakan_sim::{NodeId, Radio, Transmission};
+use crate::wakan_sim::{NodeId, Radio, RecievedTime, Time, Transmission, WirelessNode};
 
 use super::{Bundle, BundleId, ProphetConfig, ProphetPacket};
 

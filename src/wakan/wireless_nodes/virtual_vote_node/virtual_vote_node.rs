@@ -3,10 +3,8 @@ use std::rc::Rc;
 use ghx_constrained_delaunay::hashbrown::HashMap;
 
 use super::VirtualVotePacket;
-use crate::wakan::{
-    wireless_nodes::virtual_vote_node::VirtualVote, RecievedTime, Time, WirelessNode,
-};
-use crate::wakan_sim::{NodeId, Radio, Transmission};
+use crate::wakan::wireless_nodes::virtual_vote_node::VirtualVote;
+use crate::wakan_sim::{NodeId, Radio, RecievedTime, Time, Transmission, WirelessNode};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VirtualVoteNode<MessageId, NodeAddress> {

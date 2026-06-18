@@ -1,6 +1,6 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use crate::wakan::{Time, SIM_SIZE};
+use crate::wakan_sim::{Time, SIM_SIZE};
 
 use super::{ScomsTreeNode, MAX_AGE};
 

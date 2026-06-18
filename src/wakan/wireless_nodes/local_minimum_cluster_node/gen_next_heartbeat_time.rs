@@ -1,6 +1,6 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use crate::wakan::Time;
+use crate::wakan_sim::Time;
 
 pub fn gen_next_heartbeat_time(time: Time) -> Time {
     let mut hasher = DefaultHasher::new();

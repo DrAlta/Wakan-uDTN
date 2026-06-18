@@ -1,7 +1,8 @@
-use super::*;
 use crate::wakan::modules::lahar_routing::MIN_BEACON_INTERVAL;
-use crate::wakan::WirelessNode;
-use crate::wakan_sim::{NodeId, Radio};
+use crate::wakan_sim::{NodeId, Radio, WirelessNode};
+
+use super::*;
+
 #[test]
 fn distributed_dict_node_initial_hlu_broadcast() {
     let mut node = LaharNode::new(NodeId(1));

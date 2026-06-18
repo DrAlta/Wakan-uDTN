@@ -1,9 +1,8 @@
 use std::collections::BTreeMap;
 
-use crate::{
-    wakan::{modules::approach::ApproachHop, Time},
-    Set,
-};
+use crate::wakan::modules::approach::ApproachHop;
+use crate::wakan_sim::Time;
+use crate::Set;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ApproachPath<NodeAddress>(pub BTreeMap<Time, Set<ApproachHop<NodeAddress>>>);

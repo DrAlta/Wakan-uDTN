@@ -3,19 +3,15 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
 };
 
+use crate::wakan_sim::{NodeId, Radio, RecievedTime, Time, Transmission, WirelessNode};
+
 use super::super::{ZillionsOfTreesNode, ZillionsOfTreesPacket, MAX_AGE};
-use crate::wakan::WirelessNode;
-use crate::wakan_sim::{NodeId, Radio, Transmission};
 
 impl WirelessNode<ZillionsOfTreesPacket> for ZillionsOfTreesNode {
     fn tick(
         &mut self,
-        now: crate::wakan::Time,
-        recieved_packets: Vec<(
-            crate::wakan::RecievedTime,
-            std::rc::Rc<ZillionsOfTreesPacket>,
-            Radio,
-        )>,
+        now: Time,
+        recieved_packets: Vec<(RecievedTime, std::rc::Rc<ZillionsOfTreesPacket>, Radio)>,
     ) -> Result<Vec<Transmission<ZillionsOfTreesPacket>>, String> {
         let mut transmissions = Vec::new();
 

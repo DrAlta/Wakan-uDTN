@@ -3,8 +3,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-use crate::wakan::Time;
-use crate::wakan_sim::{NodeId, Radio};
+use crate::wakan_sim::{NodeId, Radio, Time};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NeighborInfo {
