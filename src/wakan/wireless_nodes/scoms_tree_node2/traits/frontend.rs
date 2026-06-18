@@ -1,8 +1,6 @@
 use super::super::{ScomsTreeNode, ScomsTreePacket};
-use crate::{
-    frontends::parent_sim,
-    wakan::{Frontend, WakamSim},
-};
+use crate::frontends::parent_sim;
+use crate::wakan_sim::{Frontend, WakamSim};
 
 impl Frontend for WakamSim<ScomsTreePacket, ScomsTreeNode> {
     type Settings = (f32, f32, f32);

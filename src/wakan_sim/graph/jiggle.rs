@@ -1,9 +1,7 @@
 use rand::Rng;
 
-use crate::{
-    wakan::{Graph, WirelessNode},
-    Number,
-};
+use crate::wakan_sim::graph::Graph;
+use crate::{wakan::WirelessNode, Number};
 
 impl<P, N: WirelessNode<P>> Graph<P, N> {
     pub fn jiggle<R: Rng>(

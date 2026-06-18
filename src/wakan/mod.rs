@@ -1,14 +1,10 @@
 pub mod modules;
 mod traits;
-pub use traits::{Cluster, Frontend, Parent, WirelessNode};
+pub use traits::{Cluster, Parent, WirelessNode};
 pub mod util;
-mod wakan_sim;
-pub use wakan_sim::{
-    range::{find_least_error_among_all, Case, Range},
-    Graph, Node, NodeId, Radio, RawNode, Transmission, WakamSim,
-};
 mod wireless_nodes;
 //nodes amd packets
+use crate::wakan_sim::Radio;
 pub use wireless_nodes::{
     scoms_tree_node1, scoms_tree_node2, BeepyNode, BeepyPacket, FloodNode, FloodPacket,
     InosculatedTreeNode, InosculatedTreePacket, LocalMinimumClusterNode, LocalMinimumClusterPacket,
@@ -21,8 +17,8 @@ pub const SIM_SIZE: usize = 25;
 
 pub type Time = u64;
 
-type RecievedTime = Time;
-type ScheduledTransmitionTime = Time;
+pub type RecievedTime = Time;
+pub type ScheduledTransmitionTime = Time;
 
 /// This is the signature of the API to Scedual a PAcket for TRansmition
 pub fn schedule_transmission<Packet>(

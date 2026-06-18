@@ -1,6 +1,7 @@
 use std::fmt;
 
-use crate::wakan::{Radio, ScheduledTransmitionTime};
+use crate::wakan::ScheduledTransmitionTime;
+use crate::wakan_sim::Radio;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Transmission<P> {

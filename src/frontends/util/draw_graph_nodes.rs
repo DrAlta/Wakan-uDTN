@@ -1,6 +1,7 @@
 pub use macroquad::prelude::*;
 
-use crate::wakan::{Graph, WirelessNode};
+use crate::wakan::WirelessNode;
+use crate::wakan_sim::Graph;
 
 pub fn draw_graph_nodes<
     P: Ord + PartialOrd + Eq + PartialEq,

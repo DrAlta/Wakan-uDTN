@@ -1,4 +1,4 @@
-use crate::wakan::Transmission;
+use crate::wakan_sim::Transmission;
 
 use super::super::{ZillionsOfTreesNode, ZillionsOfTreesPacket};
 

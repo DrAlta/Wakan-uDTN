@@ -2,7 +2,8 @@ use std::rc::Rc;
 
 use qol::logy;
 
-use crate::wakan::{NodeId, Radio, RecievedTime, Time, Transmission, WakanPacket, WirelessNode};
+use crate::wakan::{RecievedTime, Time, WakanPacket, WirelessNode};
+use crate::wakan_sim::{NodeId, Radio, Transmission};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WakanNode {

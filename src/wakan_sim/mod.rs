@@ -1,4 +1,6 @@
-mod graph;
+mod frontend;
+pub use frontend::Frontend;
+pub mod graph;
 pub use graph::Graph;
 mod node;
 pub use node::Node;

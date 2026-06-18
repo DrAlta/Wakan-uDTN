@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, fmt};
 
-use crate::wakan::NodeId;
+use crate::wakan_sim::NodeId;
 
 type LowestKnownId = NodeId;
 

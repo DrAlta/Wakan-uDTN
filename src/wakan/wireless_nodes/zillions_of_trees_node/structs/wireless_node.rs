@@ -5,6 +5,7 @@ use std::{
 
 use super::super::{ZillionsOfTreesNode, ZillionsOfTreesPacket, MAX_AGE};
 use crate::wakan::WirelessNode;
+use crate::wakan_sim::{NodeId, Radio, Transmission};
 
 impl WirelessNode<ZillionsOfTreesPacket> for ZillionsOfTreesNode {
     fn tick(
@@ -13,9 +14,9 @@ impl WirelessNode<ZillionsOfTreesPacket> for ZillionsOfTreesNode {
         recieved_packets: Vec<(
             crate::wakan::RecievedTime,
             std::rc::Rc<ZillionsOfTreesPacket>,
-            crate::wakan::Radio,
+            Radio,
         )>,
-    ) -> Result<Vec<crate::wakan::Transmission<ZillionsOfTreesPacket>>, String> {
+    ) -> Result<Vec<Transmission<ZillionsOfTreesPacket>>, String> {
         let mut transmissions = Vec::new();
 
         // handle receptions
@@ -54,7 +55,7 @@ impl WirelessNode<ZillionsOfTreesPacket> for ZillionsOfTreesNode {
         Ok(transmissions)
     }
 
-    fn new(id: crate::wakan::NodeId) -> Self {
+    fn new(id: NodeId) -> Self {
         let mut x = ZillionsOfTreesNode {
             id: id.clone(),
             queen: id.clone(),

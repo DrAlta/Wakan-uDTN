@@ -1,8 +1,9 @@
 use macroquad::prelude::*;
 
+use crate::wakan_sim::{Frontend, WakamSim};
 use crate::{
     frontends::util::{draw_directed_edges, draw_graph_nodes},
-    wakan::{Frontend, Time, VirtualVoteNode, VirtualVotePacket, WakamSim},
+    wakan::{Time, VirtualVoteNode, VirtualVotePacket},
 };
 
 impl<

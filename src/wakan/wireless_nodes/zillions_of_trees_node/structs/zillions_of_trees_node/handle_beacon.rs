@@ -1,8 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::wakan::{
-    wireless_nodes::zillions_of_trees_node::structs::NeighborInfo, NodeId, Radio, Time,
-};
+use crate::wakan::{wireless_nodes::zillions_of_trees_node::structs::NeighborInfo, Time};
+use crate::wakan_sim::{NodeId, Radio};
 
 use super::super::super::ZillionsOfTreesNode;
 

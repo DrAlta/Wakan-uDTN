@@ -1,4 +1,4 @@
-use crate::wakan::NodeId;
+use crate::wakan_sim::NodeId;
 
 type NeighborsNeighborId = NodeId;
 type LowestId = NodeId;

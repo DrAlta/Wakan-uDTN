@@ -6,7 +6,8 @@ use ghx_constrained_delaunay::{
 };
 use rand::{Rng, SeedableRng};
 
-use crate::wakan::{Graph, NodeId, RawNode, WirelessNode};
+use crate::wakan::WirelessNode;
+use crate::wakan_sim::{Graph, NodeId, RawNode};
 
 impl<P, N: WirelessNode<P>> Graph<P, N> {
     pub fn generate_random_graph(

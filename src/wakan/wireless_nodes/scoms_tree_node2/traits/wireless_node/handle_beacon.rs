@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 
 use qol::logy;
 
-use crate::wakan::{NodeId, Radio, Time, Transmission};
+use crate::wakan::Time;
+use crate::wakan_sim::{NodeId, Radio, Transmission};
 
 use super::super::super::{
     find_lowest_id_lowest_accessible_thru_neighbor, types::NeighborInfo, ScomsTreeNode,

@@ -20,6 +20,7 @@ pub mod gui;
 pub mod rf;
 pub mod tools;
 pub mod wakan;
+pub mod wakan_sim;
 pub type Number = ordered_f32::OrderedF32;
 pub type Set<T> = BTreeSet<T>;
 

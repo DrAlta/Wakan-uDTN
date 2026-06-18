@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 
 use qol::logy;
 
-use crate::wakan::{NodeId, Radio, Time};
+use crate::wakan::Time;
+use crate::wakan_sim::{NodeId, Radio};
 
 use super::super::super::{
     find_lowest_id_lowest_accessable_thru_neighbor, types::NeighborInfo, LocalMinimumClusterNode,

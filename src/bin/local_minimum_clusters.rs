@@ -1,10 +1,8 @@
 use macroquad::prelude::*;
 use std::env;
 
-use wakan_sim::wakan::{
-    Frontend, Graph, LocalMinimumClusterNode, LocalMinimumClusterPacket, RawNode, WakamSim,
-    SIM_SIZE,
-};
+use wakan_sim::wakan::{LocalMinimumClusterNode, LocalMinimumClusterPacket, SIM_SIZE};
+use wakan_sim::wakan_sim::{Frontend, Graph, RawNode, WakamSim};
 
 #[macroquad::main("Local Minimum Clusters Sim")]
 pub async fn main() {

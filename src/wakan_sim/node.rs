@@ -1,4 +1,5 @@
-use crate::wakan::{NodeId, WirelessNode};
+use crate::wakan::WirelessNode;
+use crate::wakan_sim::NodeId;
 use ordered_f32::OrderedF32;
 use std::{collections::BTreeSet, marker::PhantomData};
 

@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::wakan::NodeId;
+use crate::wakan_sim::NodeId;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BeepyPacket(NodeId, u8);

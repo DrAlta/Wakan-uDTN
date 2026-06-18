@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
-use crate::wakan::{NodeId, Radio, RecievedTime, Time, Transmission};
+use crate::wakan::{RecievedTime, Time};
+use crate::wakan_sim::{NodeId, Radio, Transmission};
 
 pub trait WirelessNode<Packet> {
     fn tick(

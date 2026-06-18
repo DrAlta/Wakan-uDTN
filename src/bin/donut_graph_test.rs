@@ -1,6 +1,7 @@
 use ghx_constrained_delaunay::types::Vertex as Point;
 
-use wakan_sim::wakan::{BeepyNode, BeepyPacket, Frontend, Graph, WakamSim};
+use wakan_sim::wakan::{BeepyNode, BeepyPacket};
+use wakan_sim::wakan_sim::{Frontend, Graph, WakamSim};
 
 #[macroquad::main("Donut Test")]
 pub async fn main() {

@@ -5,7 +5,8 @@ use std::{
 
 use qol::logy;
 
-use crate::wakan::{NodeId, Radio, RecievedTime, Time, Transmission, WirelessNode};
+use crate::wakan::{RecievedTime, Time, WirelessNode};
+use crate::wakan_sim::{NodeId, Radio, Transmission};
 
 use super::super::super::{ScomsTreeNode, ScomsTreePacket};
 

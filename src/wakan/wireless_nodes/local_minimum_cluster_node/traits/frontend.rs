@@ -1,9 +1,6 @@
-use crate::{
-    frontends::cluster_sim,
-    wakan::{Frontend, WakamSim},
-};
-
 use super::super::{LocalMinimumClusterNode, LocalMinimumClusterPacket};
+use crate::frontends::cluster_sim;
+use crate::wakan_sim::{Frontend, WakamSim};
 
 impl Frontend for WakamSim<LocalMinimumClusterPacket, LocalMinimumClusterNode> {
     type Settings = (f32, f32, f32);

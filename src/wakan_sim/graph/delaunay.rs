@@ -5,7 +5,8 @@ use ghx_constrained_delaunay::{
     types::Vertex as Point,
 };
 
-use crate::wakan::{Graph, WirelessNode};
+use crate::wakan::WirelessNode;
+use crate::wakan_sim::Graph;
 
 impl<P, N: WirelessNode<P>> Graph<P, N> {
     pub fn delaunay(&mut self) {

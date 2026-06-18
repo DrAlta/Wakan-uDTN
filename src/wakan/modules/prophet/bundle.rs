@@ -1,6 +1,6 @@
-use crate::wakan::{NodeId, Time};
-
 use super::BundleId;
+use crate::wakan::Time;
+use crate::wakan_sim::NodeId;
 
 /// A minimal "bundle" for PRoPHET to route
 #[derive(Debug, Clone)]

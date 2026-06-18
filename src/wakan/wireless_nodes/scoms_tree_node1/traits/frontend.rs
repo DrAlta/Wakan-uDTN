@@ -1,7 +1,5 @@
-use crate::{
-    frontends::parent_sim,
-    wakan::{Frontend, WakamSim},
-};
+use crate::frontends::parent_sim;
+use crate::wakan_sim::{Frontend, WakamSim};
 
 use super::super::{ScomsTreeNode, ScomsTreePacket};
 

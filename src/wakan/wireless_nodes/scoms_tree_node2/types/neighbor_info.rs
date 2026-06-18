@@ -1,7 +1,8 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::wakan::{NodeId, Radio, Time};
+use crate::wakan::Time;
+use crate::wakan_sim::{NodeId, Radio};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NeighborInfo {

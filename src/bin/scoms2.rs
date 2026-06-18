@@ -3,8 +3,9 @@ use std::env;
 
 use wakan_sim::wakan::{
     scoms_tree_node2::{ScomsTreeNode, ScomsTreePacket},
-    Frontend, Graph, RawNode, WakamSim, SIM_SIZE,
+    SIM_SIZE,
 };
+use wakan_sim::wakan_sim::{Frontend, Graph, RawNode, WakamSim};
 
 #[macroquad::main("SCoMS v2 Sim")]
 pub async fn main() {

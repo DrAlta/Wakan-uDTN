@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 
-use crate::wakan::{NodeId, ZillionsOfTreesNode};
+use crate::wakan::ZillionsOfTreesNode;
+use crate::wakan_sim::NodeId;
 
 impl ZillionsOfTreesNode {
     pub fn find_oldest_tree_neighbor_that_the_lowest_id_can_be_accessed_thru(

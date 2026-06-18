@@ -1,6 +1,7 @@
 use std::fmt;
 
-use crate::wakan::{wireless_nodes::flood_node::PacketId, NodeId};
+use crate::wakan::wireless_nodes::flood_node::PacketId;
+use crate::wakan_sim::NodeId;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FloodPacket(pub Vec<NodeId>, pub PacketId);

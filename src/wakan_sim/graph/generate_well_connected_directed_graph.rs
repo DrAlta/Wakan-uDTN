@@ -1,7 +1,11 @@
 use rand::prelude::*;
 use std::collections::{BTreeSet, HashMap};
 
-use crate::wakan::{wakan_sim::graph::util::SpiralCoords, Graph, NodeId, RawNode, WirelessNode};
+use crate::wakan::WirelessNode;
+use crate::wakan_sim::{
+    graph::{util::SpiralCoords, Graph},
+    NodeId, RawNode,
+};
 
 impl<P, N: WirelessNode<P>> Graph<P, N> {
     pub fn generate_well_connected_directed_graph<R: Rng>(

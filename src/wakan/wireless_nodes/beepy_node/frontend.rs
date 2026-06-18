@@ -1,9 +1,10 @@
 use macroquad::prelude::*;
 
 use super::BeepyNode;
+use crate::wakan_sim::{Frontend, WakamSim};
 use crate::{
     frontends::util::{draw_directed_edges, draw_graph_nodes},
-    wakan::{BeepyPacket, Frontend, Time, WakamSim},
+    wakan::{BeepyPacket, Time},
 };
 
 impl Frontend for WakamSim<BeepyPacket, BeepyNode> {

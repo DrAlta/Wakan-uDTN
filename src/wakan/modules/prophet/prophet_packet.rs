@@ -1,4 +1,4 @@
-use crate::wakan::NodeId;
+use crate::wakan_sim::NodeId;
 
 use super::{Bundle, BundleId};
 

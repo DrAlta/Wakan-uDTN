@@ -1,3 +1,3 @@
-use crate::wakan::NodeId;
+use crate::wakan_sim::NodeId;
 
 pub type WakanPacket = (NodeId, u8);
