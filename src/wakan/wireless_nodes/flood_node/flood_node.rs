@@ -5,6 +5,8 @@ use qol::logy;
 use crate::wakan::{wireless_nodes::flood_node::PacketId, FloodPacket};
 use crate::wakan_sim::{NodeId, Radio, RecievedTime, Time, Transmission, WirelessNode};
 
+use super::FloodConfig;
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FloodNode {
     id: NodeId,
@@ -12,7 +14,7 @@ pub struct FloodNode {
     seen: BTreeSet<PacketId>,
 }
 
-impl WirelessNode<FloodPacket> for FloodNode {
+impl WirelessNode<FloodPacket, FloodConfig> for FloodNode {
     fn tick(
         &mut self,
         now: Time,
@@ -55,7 +57,7 @@ impl WirelessNode<FloodPacket> for FloodNode {
         }
     }
 
-    fn new(id: NodeId) -> Self {
+    fn new(id: NodeId, _config: FloodConfig) -> Self {
         Self {
             id,
             count: 0,

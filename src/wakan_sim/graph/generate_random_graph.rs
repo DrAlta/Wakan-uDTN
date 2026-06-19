@@ -4,41 +4,46 @@ use ghx_constrained_delaunay::{
     triangulation::TriangulationConfiguration, triangulation_from_2d_vertices,
     types::Vertex as Point,
 };
+use qol::AsA;
 use rand::{Rng, SeedableRng};
 
-use crate::wakan_sim::{Graph, NodeId, RawNode, WirelessNode};
+use crate::wakan_sim::{Graph, Node, NodeId, RawNode, WirelessNode};
 
-impl<P, N: WirelessNode<P>> Graph<P, N> {
+impl<P, N: WirelessNode<P, C>, C> Graph<P, N, C> {
     pub fn generate_random_graph(
-        num_nodes: usize,
+        nodes: Vec<(NodeId, N)>,
         width: f32,
         height: f32,
         min_dist: f32,
-    ) -> Graph<P, N> {
+    ) -> Graph<P, N, C> {
         let min_dist_sqrd = min_dist * min_dist;
         let seed = [1; 32];
         let mut rng = rand::rngs::SmallRng::from_seed(seed);
 
         // Step 1: Create RawNodes with random positions
-        let mut raw_nodes = Vec::new();
+        let mut raw_nodes = Vec::<Node<P, N, C>>::new();
         // Place nodes with minimum distance constraint
-        while raw_nodes.len() < num_nodes {
+        for (node_id, wireless_node) in nodes {
             let x = rng.random_range(50.0..(width - 50.0));
             let y = rng.random_range(50.0..(height - 50.0));
 
-            let too_close = raw_nodes.iter().any(|node: &RawNode| {
+            let too_close = raw_nodes.iter().any(|node: &Node<P, N, C>| {
                 let dx = node.x - x;
                 let dy = node.y - y;
-                (dx * dx + dy * dy) < min_dist_sqrd
+                (dx * dx + dy * dy) < min_dist_sqrd.as_a()
             });
 
             if !too_close {
                 let id = NodeId::from(raw_nodes.len());
-                raw_nodes.push(RawNode {
+                raw_nodes.push(Node::<P, N, C> {
                     id,
-                    x,
-                    y,
+                    x: x.as_a(),
+                    y: y.as_a(),
                     outbound_links: BTreeSet::new(),
+                    pd: std::marker::PhantomData,
+                    wireless_node,
+                    inbound_links: Default::default(),
+                    phantom: std::marker::PhantomData,
                 });
             }
         }
@@ -47,8 +52,8 @@ impl<P, N: WirelessNode<P>> Graph<P, N> {
         let vertices: Vec<Point> = raw_nodes
             .iter()
             .map(|node| Point {
-                x: node.x as f64,
-                y: node.y as f64,
+                x: node.x.as_a::<f64>(),
+                y: node.y.as_a::<f64>(),
             })
             .collect();
 
@@ -77,6 +82,11 @@ impl<P, N: WirelessNode<P>> Graph<P, N> {
         }
 
         // Step 5: Build the full graph with inbound links
-        Graph::from_raw_nodes(raw_nodes)
+        Graph::new(
+            raw_nodes
+                .into_iter()
+                .map(|node| (node.id.clone(), node))
+                .collect(),
+        )
     }
 }

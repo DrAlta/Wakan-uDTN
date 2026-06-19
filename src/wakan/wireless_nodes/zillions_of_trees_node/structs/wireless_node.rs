@@ -7,7 +7,7 @@ use crate::wakan_sim::{NodeId, Radio, RecievedTime, Time, Transmission, Wireless
 
 use super::super::{ZillionsOfTreesNode, ZillionsOfTreesPacket, MAX_AGE};
 
-impl WirelessNode<ZillionsOfTreesPacket> for ZillionsOfTreesNode {
+impl WirelessNode<ZillionsOfTreesPacket, ()> for ZillionsOfTreesNode {
     fn tick(
         &mut self,
         now: Time,
@@ -51,7 +51,7 @@ impl WirelessNode<ZillionsOfTreesPacket> for ZillionsOfTreesNode {
         Ok(transmissions)
     }
 
-    fn new(id: NodeId) -> Self {
+    fn new(id: NodeId, _config: ()) -> Self {
         let mut x = ZillionsOfTreesNode {
             id: id.clone(),
             queen: id.clone(),

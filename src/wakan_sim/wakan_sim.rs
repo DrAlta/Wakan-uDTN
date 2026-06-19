@@ -14,9 +14,9 @@ const SCALE: f32 = 0.0;
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 
-pub struct WakamSim<P, N: WirelessNode<P>> {
+pub struct WakamSim<P, N: WirelessNode<P, C>, C> {
     // Represents the simulation's network topology and node states.
-    pub graph: Graph<P, N>,
+    pub graph: Graph<P, N, C>,
     // Queue of packets that are scheduled to be received by a node at a specific time.
     pub scheduled_receptions: Vec<(
         TransmitterNodeId,
@@ -28,8 +28,9 @@ pub struct WakamSim<P, N: WirelessNode<P>> {
 }
 impl<
         P: std::fmt::Debug + Ord + PartialOrd + Eq + PartialEq,
-        N: WirelessNode<P> + Ord + PartialOrd + Eq + PartialEq,
-    > WakamSim<P, N>
+        N: WirelessNode<P, C> + Ord + PartialOrd + Eq + PartialEq,
+        C,
+    > WakamSim<P, N, C>
 {
     /// This function represents a single simulation step at the given time.
     pub fn tick(&mut self, time: Time) -> Option<Time> {
@@ -171,13 +172,13 @@ impl<
         logy!("trace-wakan-sim", "{count_of_transmissions} transmissions");
         next_reception
     }
-    pub fn new(graph: Graph<P, N>) -> Self {
+    pub fn new(graph: Graph<P, N, C>) -> Self {
         Self {
             graph,
             scheduled_receptions: Vec::new(),
         }
     }
-    pub fn get_graph(&self) -> &Graph<P, N> {
+    pub fn get_graph(&self) -> &Graph<P, N, C> {
         &self.graph
     }
 }

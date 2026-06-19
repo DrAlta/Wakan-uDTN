@@ -2,8 +2,9 @@ use std::rc::Rc;
 
 use qol::logy;
 
-use super::BeepyPacket;
 use crate::wakan_sim::{NodeId, Radio, RecievedTime, Time, Transmission, WirelessNode};
+
+use super::{BeepyConfig, BeepyPacket};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BeepyNode {
@@ -21,7 +22,7 @@ impl BeepyNode {
         )])
     }
 }
-impl WirelessNode<BeepyPacket> for BeepyNode {
+impl WirelessNode<BeepyPacket, BeepyConfig> for BeepyNode {
     fn tick(
         &mut self,
         now: Time,
@@ -40,7 +41,7 @@ impl WirelessNode<BeepyPacket> for BeepyNode {
         }
     }
 
-    fn new(id: NodeId) -> Self {
+    fn new(id: NodeId, _config: BeepyConfig) -> Self {
         Self { id, count: 0 }
     }
 }

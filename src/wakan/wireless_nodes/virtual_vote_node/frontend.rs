@@ -8,7 +8,11 @@ impl<
         MessageId: PartialEq + Eq + PartialOrd + Ord + std::fmt::Debug + std::hash::Hash + Clone,
         NodeAddress: PartialEq + Eq + PartialOrd + Ord + std::fmt::Debug + Clone,
     > Frontend
-    for WakamSim<VirtualVotePacket<MessageId, NodeAddress>, VirtualVoteNode<MessageId, NodeAddress>>
+    for WakamSim<
+        VirtualVotePacket<MessageId, NodeAddress>,
+        VirtualVoteNode<MessageId, NodeAddress>,
+        (),
+    >
 {
     type Settings = (f32, f32, f32);
     const SETTINGS: Self::Settings = (7.0, 10.0, 0.0);
@@ -25,6 +29,7 @@ pub async fn tick_sim<MessageId: std::hash::Hash + Clone, NodeAddress: Clone>(
     sim: &mut WakamSim<
         VirtualVotePacket<MessageId, NodeAddress>,
         VirtualVoteNode<MessageId, NodeAddress>,
+        (),
     >,
 ) where
     MessageId: PartialEq + Eq + PartialOrd + Ord + std::fmt::Debug,

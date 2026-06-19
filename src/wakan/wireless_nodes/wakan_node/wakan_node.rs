@@ -21,7 +21,7 @@ impl WakanNode {
         )])
     }
 }
-impl WirelessNode<WakanPacket> for WakanNode {
+impl WirelessNode<WakanPacket, ()> for WakanNode {
     fn tick(
         &mut self,
         now: Time,
@@ -40,7 +40,7 @@ impl WirelessNode<WakanPacket> for WakanNode {
         }
     }
 
-    fn new(id: NodeId) -> Self {
+    fn new(id: NodeId, _config: ()) -> Self {
         Self { id, count: 0 }
     }
 }

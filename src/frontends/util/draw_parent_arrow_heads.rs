@@ -4,11 +4,12 @@ use crate::wakan_sim::{Graph, Parent, WirelessNode};
 
 pub fn draw_parent_arrow_heads<
     P: Ord + PartialOrd + Eq + PartialEq,
-    T: WirelessNode<P> + Parent + Ord + PartialOrd + Eq + PartialEq,
+    T: WirelessNode<P, C> + Parent + Ord + PartialOrd + Eq + PartialEq,
+    C,
 >(
     arrow_head_size: f32,
     node_size: f32,
-    graph: &Graph<P, T>,
+    graph: &Graph<P, T, C>,
 ) {
     for node in graph.all_nodes() {
         let draw_at_tail = true;

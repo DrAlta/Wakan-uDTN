@@ -3,13 +3,18 @@ use std::{
     rc::Rc,
 };
 
-use crate::wakan_sim::{NodeId, Radio, RecievedTime, Time, Transmission, WirelessNode};
+use crate::{
+    wakan::wireless_nodes::local_minimum_cluster_node::LocalMinimumClusterConfig,
+    wakan_sim::{NodeId, Radio, RecievedTime, Time, Transmission, WirelessNode},
+};
 
 use super::super::super::{
     gen_next_heartbeat_time, LocalMinimumClusterNode, LocalMinimumClusterPacket,
 };
 
-impl WirelessNode<LocalMinimumClusterPacket> for LocalMinimumClusterNode {
+impl WirelessNode<LocalMinimumClusterPacket, LocalMinimumClusterConfig>
+    for LocalMinimumClusterNode
+{
     fn tick(
         &mut self,
         now: Time,
@@ -79,7 +84,7 @@ impl WirelessNode<LocalMinimumClusterPacket> for LocalMinimumClusterNode {
         Ok(transmissions)
     }
 
-    fn new(id: NodeId) -> Self {
+    fn new(id: NodeId, _config: LocalMinimumClusterConfig) -> Self {
         let next_beacon = gen_next_heartbeat_time(id.0 as Time);
         Self {
             lowest_known_node_id: id.clone(),

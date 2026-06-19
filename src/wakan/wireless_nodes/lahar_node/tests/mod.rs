@@ -5,7 +5,7 @@ use super::*;
 
 #[test]
 fn distributed_dict_node_initial_hlu_broadcast() {
-    let mut node = LaharNode::new(NodeId(1));
+    let mut node = LaharNode::new(NodeId(1), ());
     let transmissions = node.tick(0, Vec::new()).unwrap();
     assert_eq!(transmissions.len(), 1);
     let packet = &transmissions[0].packet;
@@ -21,7 +21,7 @@ fn distributed_dict_node_initial_hlu_broadcast() {
 
 #[test]
 fn distributed_dict_node_scheduled_hlu_broadcast() {
-    let mut node = LaharNode::new(NodeId(1));
+    let mut node = LaharNode::new(NodeId(1), ());
     let _ = node.tick(0, Vec::new()).unwrap();
     let transmissions = node.tick(MIN_BEACON_INTERVAL + 1, Vec::new()).unwrap();
     let x = node.lahar_routing;

@@ -4,11 +4,12 @@ use crate::wakan_sim::{Graph, WirelessNode};
 
 pub fn draw_directed_edges<
     P: Ord + PartialOrd + Eq + PartialEq,
-    T: WirelessNode<P> + Ord + PartialOrd + Eq + PartialEq,
+    T: WirelessNode<P, C> + Ord + PartialOrd + Eq + PartialEq,
+    C,
 >(
     arrow_head_size: f32,
     node_size: f32,
-    graph: &Graph<P, T>,
+    graph: &Graph<P, T, C>,
 ) {
     let draw_at_tail = true;
 

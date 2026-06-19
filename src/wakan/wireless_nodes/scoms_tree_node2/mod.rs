@@ -70,3 +70,5 @@ mod types;
 pub use types::{ScomsTreeNode, ScomsTreePacket};
 
 const MAX_AGE: u64 = 25;
+
+pub type Scoms2Config = ();

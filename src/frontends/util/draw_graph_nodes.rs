@@ -4,10 +4,11 @@ use crate::wakan_sim::{Graph, WirelessNode};
 
 pub fn draw_graph_nodes<
     P: Ord + PartialOrd + Eq + PartialEq,
-    N: WirelessNode<P> + Ord + PartialOrd + Eq + PartialEq,
+    N: WirelessNode<P, C> + Ord + PartialOrd + Eq + PartialEq,
+    C,
 >(
     node_size: f32,
-    graph: &Graph<P, N>,
+    graph: &Graph<P, N, C>,
 ) {
     for node in graph.all_nodes() {
         let text_size = 16.0;

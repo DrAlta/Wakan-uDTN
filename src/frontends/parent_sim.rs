@@ -9,12 +9,13 @@ use crate::wakan_sim::{Parent, Time, WakamSim, WirelessNode};
 
 pub async fn tick_sim<
     P: std::fmt::Debug + Ord + PartialEq + Eq + PartialOrd,
-    N: WirelessNode<P> + Ord + PartialEq + Eq + PartialOrd + Parent,
+    N: WirelessNode<P, C> + Ord + PartialEq + Eq + PartialOrd + Parent,
+    C,
 >(
     arrow_head_size: f32,
     node_size: f32,
     time_per_tick: f32,
-    sim: &mut WakamSim<P, N>,
+    sim: &mut WakamSim<P, N, C>,
 ) {
     let mut time = 0.0;
 

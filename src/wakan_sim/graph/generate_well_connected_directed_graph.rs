@@ -6,23 +6,29 @@ use crate::wakan_sim::{
     NodeId, RawNode, WirelessNode,
 };
 
-impl<P, N: WirelessNode<P>> Graph<P, N> {
+impl<P, N: WirelessNode<P, C>, C> Graph<P, N, C> {
     pub fn generate_well_connected_directed_graph<R: Rng>(
-        mut a: Vec<NodeId>,
+        mut a: Vec<(NodeId, C)>,
         spacing: f32,
         rng: &mut R,
-    ) -> Graph<P, N> {
+    ) -> Graph<P, N, C> {
         //need_to_make_this_return_an_Graph()
-        a.dedup();
+        a.dedup_by(|(a, _), (b, _)| a == b);
         a.shuffle(rng);
-        let mut graph: HashMap<NodeId, BTreeSet<NodeId>> =
-            a.iter().map(|a| (a.clone(), BTreeSet::new())).collect();
+        let mut graph: HashMap<NodeId, BTreeSet<NodeId>> = a
+            .iter()
+            .map(|(a, config)| (a.clone(), BTreeSet::new()))
+            .collect();
 
-        let outward_root = a.pop().unwrap();
-        let inward_root = a.choose(rng).unwrap().clone();
+        let (outward_root, config) = a.pop().unwrap();
+        let mut configs = HashMap::new();
+        configs.insert(outward_root.clone(), config);
+        let inward_root = a.choose(rng).unwrap().0.clone();
 
         let mut b = vec![outward_root.clone()];
-        for x1 in a {
+        for (x1, config2) in a {
+            configs.insert(x1.clone(), config2);
+
             let parent = b.choose(rng).unwrap();
             graph.get_mut(parent).unwrap().insert(x1.clone());
             b.push(x1);
@@ -60,11 +66,13 @@ impl<P, N: WirelessNode<P>> Graph<P, N> {
             .into_iter()
             .map(|(id, outbound_links)| {
                 let [x, y] = spiral.next().unwrap();
+                let config = configs.remove(&id).unwrap();
                 RawNode {
                     id,
-                    x: spacing as f32 * spacing,
+                    x: x as f32 * spacing,
                     y: y as f32 * spacing,
                     outbound_links: outbound_links.into(),
+                    config,
                 }
             })
             .collect();

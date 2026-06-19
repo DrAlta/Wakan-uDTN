@@ -7,7 +7,7 @@ use ghx_constrained_delaunay::{
 
 use crate::wakan_sim::{Graph, WirelessNode};
 
-impl<P, N: WirelessNode<P>> Graph<P, N> {
+impl<C, P, N: WirelessNode<P, C>> Graph<P, N, C> {
     pub fn delaunay(&mut self) {
         let mut node_ids = Vec::new();
         let vertices: Vec<_> = self

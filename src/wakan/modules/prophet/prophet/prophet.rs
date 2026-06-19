@@ -1,127 +1,18 @@
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 
-use crate::wakan_sim::{NodeId, Radio, RecievedTime, Time, Transmission, WirelessNode};
+use crate::{
+    wakan::modules::prophet::{
+        prophet::{age_preds, get_pred, update_delivery_pred, update_transitive},
+        NeighborPhase, NeighborState,
+    },
+    wakan_sim::{NodeId, Radio, Time, Transmission},
+};
 
-use super::{Bundle, BundleId, ProphetConfig, ProphetPacket};
-
-fn get_pred(preds: &HashMap<NodeId, f64>, host: &NodeId) -> f64 {
-    *preds.get(host).unwrap_or(&0.0)
-}
-
-fn update_delivery_pred(
-    preds: &mut HashMap<NodeId, f64>,
-    last_encounter: &mut HashMap<NodeId, Time>,
-    now: Time,
-    host: &NodeId,
-    cfg: &ProphetConfig,
-) {
-    let sim_time = now as f64;
-    let last_enc = last_encounter.get(host).copied().unwrap_or(0) as f64;
-
-    let penc = if last_enc == 0.0 {
-        cfg.penc_max
-    } else {
-        let dt = sim_time - last_enc;
-        if dt <= cfg.i_typ {
-            cfg.penc_max * (dt / cfg.i_typ)
-        } else {
-            cfg.penc_max
-        }
-    };
-
-    let old = get_pred(preds, host);
-    let new = old + (1.0 - old) * penc;
-    preds.insert(host.clone(), new);
-    last_encounter.insert(host.clone(), now);
-}
-
-fn age_preds(
-    preds: &mut HashMap<NodeId, f64>,
-    last_age_update: &mut Time,
-    now: Time,
-    cfg: &ProphetConfig,
-) {
-    if now <= *last_age_update {
-        return;
-    }
-    let dt = (now - *last_age_update) as f64 / cfg.seconds_in_time_unit;
-    if dt <= 0.0 {
-        return;
-    }
-    let mult = cfg.gamma.powf(dt);
-    for v in preds.values_mut() {
-        *v *= mult;
-    }
-    *last_age_update = now;
-}
-
-fn update_transitive(
-    preds: &mut HashMap<NodeId, f64>,
-    via: &NodeId,
-    neighbor_rib: &HashMap<NodeId, f64>,
-    beta: f64,
-    self_id: &NodeId,
-) {
-    let p_ab = get_pred(preds, via);
-    for (c, p_bc) in neighbor_rib.iter() {
-        if c == self_id {
-            continue;
-        }
-        let p_old = get_pred(preds, c);
-        let p_new = p_ab * p_bc * beta;
-        if p_new > p_old {
-            preds.insert(c.clone(), p_new);
-        }
-    }
-}
-
-//
-// Neighbor/session state
-//
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd)]
-enum NeighborPhase {
-    Idle,
-    HelloExchanged,
-    RibDictSent,
-    RibSent,
-    OffersExchanged,
-}
+use super::super::{Bundle, BundleId, ProphetConfig, ProphetPacket};
 
 #[derive(Debug, Clone)]
-struct NeighborState {
-    phase: NeighborPhase,
-    last_hello: Time,
-    last_contact: Time,
-    // dictionary and rib as seen from neighbor
-    rib_dict: Vec<NodeId>,
-    rib: HashMap<NodeId, f64>,
-    // bundles we know neighbor has accepted
-    accepted_bundles: HashSet<BundleId>,
-}
-
-impl NeighborState {
-    fn new() -> Self {
-        Self {
-            phase: NeighborPhase::Idle,
-            last_hello: 0,
-            last_contact: 0,
-            rib_dict: Vec::new(),
-            rib: HashMap::new(),
-            accepted_bundles: HashSet::new(),
-        }
-    }
-}
-
-//
-// Main node
-//
-
-#[derive(Debug, Clone)]
-pub struct ProphetNode {
-    pub id: NodeId,
-
+pub struct Prophet {
+    id: NodeId,
     // delivery predictabilities P(a,b)
     preds: HashMap<NodeId, f64>,
     last_encounter: HashMap<NodeId, Time>,
@@ -147,7 +38,7 @@ pub struct ProphetNode {
     cfg: ProphetConfig,
 }
 
-impl ProphetNode {
+impl Prophet {
     pub fn new_with_config(id: NodeId, cfg: ProphetConfig) -> Self {
         Self {
             id,
@@ -455,71 +346,5 @@ impl ProphetNode {
                 }
             }
         }
-    }
-}
-
-impl WirelessNode<ProphetPacket> for ProphetNode {
-    fn new(id: NodeId) -> Self {
-        Self::new_with_config(id, ProphetConfig::default())
-    }
-
-    fn tick(
-        &mut self,
-        now: Time,
-        recieved_packets: Vec<(RecievedTime, Rc<ProphetPacket>, Radio)>,
-    ) -> Result<Vec<Transmission<ProphetPacket>>, String> {
-        self.sent_this_tick.clear();
-        age_preds(&mut self.preds, &mut self.last_age_update, now, &self.cfg);
-
-        let mut transmissions: Vec<Transmission<ProphetPacket>> = Vec::new();
-        let mut neighbors_this_tick: HashSet<NodeId> = HashSet::new();
-
-        // periodic control (Hello, RIB)
-        self.build_periodic_control(now, &mut transmissions);
-
-        // process incoming
-        for (_rt, packet_rc, _radio) in recieved_packets.into_iter() {
-            match packet_rc.as_ref() {
-                ProphetPacket::Hello { from, version } => {
-                    neighbors_this_tick.insert(from.clone());
-                    self.handle_hello(now, from, *version);
-                }
-                ProphetPacket::RibDict { from, dict } => {
-                    neighbors_this_tick.insert(from.clone());
-                    self.handle_rib_dict(now, from, dict);
-                }
-                ProphetPacket::Rib { from, entries } => {
-                    neighbors_this_tick.insert(from.clone());
-                    self.handle_rib(now, from, entries);
-                }
-                ProphetPacket::BundleOffer { from, bundles } => {
-                    neighbors_this_tick.insert(from.clone());
-                    let accepted = self.handle_bundle_offer(now, from, bundles);
-                    if !accepted.is_empty() {
-                        let pkt = ProphetPacket::BundleResponse {
-                            from: self.id.clone(),
-                            accepted,
-                        };
-                        transmissions.push(Transmission::new(now + 1, pkt, Radio::from(0)));
-                    }
-                }
-                ProphetPacket::BundleResponse { from, accepted } => {
-                    neighbors_this_tick.insert(from.clone());
-                    self.handle_bundle_response(now, from, accepted);
-                }
-                ProphetPacket::Data { from, bundle } => {
-                    neighbors_this_tick.insert(from.clone());
-                    self.handle_data(now, from, bundle);
-                }
-                ProphetPacket::Error { .. } => {
-                    // ignore for now
-                }
-            }
-        }
-
-        // offers + data
-        self.build_offers_and_data(now, &neighbors_this_tick, &mut transmissions);
-
-        Ok(transmissions)
     }
 }

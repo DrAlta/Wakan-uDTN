@@ -7,7 +7,7 @@ use crate::wakan_sim::{NodeId, Radio, RecievedTime, Time, Transmission, Wireless
 
 use super::super::super::{ScomsTreeNode, ScomsTreePacket};
 
-impl WirelessNode<ScomsTreePacket> for ScomsTreeNode {
+impl WirelessNode<ScomsTreePacket, ()> for ScomsTreeNode {
     fn tick(
         &mut self,
         now: Time,
@@ -77,7 +77,7 @@ impl WirelessNode<ScomsTreePacket> for ScomsTreeNode {
         Ok(transmissions)
     }
 
-    fn new(id: NodeId) -> Self {
+    fn new(id: NodeId, _config: ()) -> Self {
         let mut x = Self {
             lowest_known_node_id: id.clone(),
             id: id.clone(),

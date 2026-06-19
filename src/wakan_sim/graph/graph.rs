@@ -1,6 +1,7 @@
 use ordered_f32::OrderedF32;
 use std::{
     collections::{btree_map::Keys, BTreeMap, BTreeSet, HashMap},
+    marker::PhantomData,
     rc::Rc,
 };
 
@@ -9,18 +10,21 @@ use crate::wakan_sim::{Node, NodeId, Radio, RawNode, Time, Transmission, Wireles
 pub type Coord = (OrderedF32, OrderedF32);
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Graph<P, N: WirelessNode<P>> {
-    pub(super) nodes: BTreeMap<NodeId, Node<P, N>>,
+pub struct Graph<P, N: WirelessNode<P, C>, C> {
+    pub pd: PhantomData<C>,
+    pub(super) nodes: BTreeMap<NodeId, Node<P, N, C>>,
 }
 
 impl<
-        T: Into<BTreeMap<NodeId, Node<P, N>>>,
+        T: Into<BTreeMap<NodeId, Node<P, N, C>>>,
         P: Ord + PartialEq + Eq + PartialOrd,
-        N: WirelessNode<P> + Ord + PartialEq + Eq + PartialOrd,
-    > From<T> for Graph<P, N>
+        N: WirelessNode<P, C> + Ord + PartialEq + Eq + PartialOrd,
+        C,
+    > From<T> for Graph<P, N, C>
 {
     fn from(value: T) -> Self {
         Graph {
+            pd: Default::default(),
             nodes: value.into(),
         }
     }
@@ -28,8 +32,9 @@ impl<
 
 impl<
         P: Ord + PartialEq + Eq + PartialOrd,
-        N: WirelessNode<P> + Ord + PartialEq + Eq + PartialOrd,
-    > Graph<P, N>
+        N: WirelessNode<P, C> + Ord + PartialEq + Eq + PartialOrd,
+        C,
+    > Graph<P, N, C>
 {
     pub fn tick_node(
         &mut self,
@@ -44,19 +49,19 @@ impl<
         node.wireless_node.tick(time, recieved_packets)
     }
     // Access a node by its ID
-    pub fn get_node(&self, id: &NodeId) -> Option<&Node<P, N>> {
+    pub fn get_node(&self, id: &NodeId) -> Option<&Node<P, N, C>> {
         self.nodes.get(id)
     }
 
     // Retrieve all nodes
-    pub fn all_nodes(&self) -> impl Iterator<Item = &Node<P, N>> {
+    pub fn all_nodes(&self) -> impl Iterator<Item = &Node<P, N, C>> {
         self.nodes.iter().map(|(_k, v)| v)
     }
     // Retrieve all nodes with ida
-    pub fn get_nodes(&self) -> &BTreeMap<NodeId, Node<P, N>> {
+    pub fn get_nodes(&self) -> &BTreeMap<NodeId, Node<P, N, C>> {
         &self.nodes
     }
-    pub fn get_node_ids(&self) -> Keys<'_, NodeId, Node<P, N>> {
+    pub fn get_node_ids(&self) -> Keys<'_, NodeId, Node<P, N, C>> {
         self.nodes.keys()
     }
 
@@ -83,7 +88,7 @@ impl<
         Some(&self.get_node(id)?.outbound_links)
     }
     // Get all
-    pub fn outbound_neighbors(&self, id: &NodeId) -> Option<BTreeSet<&Node<P, N>>> {
+    pub fn outbound_neighbors(&self, id: &NodeId) -> Option<Vec<&Node<P, N, C>>> {
         Some(
             self.get_node(id)?
                 .outbound_links
@@ -92,7 +97,7 @@ impl<
                 .collect(),
         )
     }
-    pub fn inbound_neighbors(&self, id: &NodeId) -> Option<Vec<&Node<P, N>>> {
+    pub fn inbound_neighbors(&self, id: &NodeId) -> Option<Vec<&Node<P, N, C>>> {
         Some(
             self.get_node(id)?
                 .inbound_links
@@ -103,44 +108,43 @@ impl<
     }
 }
 
-impl<P, N: WirelessNode<P>> Graph<P, N> {
-    pub fn new(nodes: BTreeMap<NodeId, Node<P, N>>) -> Self {
-        Graph { nodes }
+impl<P, N: WirelessNode<P, C>, C> Graph<P, N, C> {
+    pub fn new(nodes: BTreeMap<NodeId, Node<P, N, C>>) -> Self {
+        Graph {
+            nodes,
+            pd: Default::default(),
+        }
     }
-    pub fn from_raw_nodes(raw_nodes: Vec<RawNode>) -> Self {
-        let mut nodes_map: HashMap<NodeId, Node<P, N>> = HashMap::new();
+    pub fn from_raw_nodes(raw_nodes: Vec<RawNode<C>>) -> Self {
+        let mut nodes_map: HashMap<NodeId, Node<P, N, C>> = HashMap::new();
 
-        for raw in &raw_nodes {
+        for raw in raw_nodes {
             nodes_map.insert(
                 raw.id.clone(),
                 Node::new(
-                    raw.id.clone(),
+                    raw.id,
                     raw.x,
                     raw.y,
                     raw.outbound_links.clone(),
                     BTreeSet::new(),
+                    raw.config,
                 ),
             );
         }
-
-        for raw in &raw_nodes {
-            for target_id in &raw.outbound_links {
-                if let Some(target_node) = nodes_map.get_mut(target_id) {
-                    target_node.inbound_links.insert(raw.id.clone());
+        let keys: Vec<NodeId> = nodes_map.keys().map(|x| x.clone()).collect();
+        for id in keys {
+            let raw = nodes_map.get(&id).unwrap();
+            let outbound_links = raw.outbound_links.clone();
+            for target_id in outbound_links {
+                if let Some(target_node) = nodes_map.get_mut(&target_id) {
+                    target_node.inbound_links.insert(id.clone());
                 }
             }
         }
 
         Graph {
             nodes: nodes_map.into_iter().collect(),
+            pd: Default::default(),
         }
-    }
-    fn to_raw_nodes(&self) -> Vec<RawNode> {
-        self.nodes.iter().map(|(_, x)| x.into()).collect()
-    }
-
-    pub fn to_json_string(&self) -> String {
-        let raw_nodes = self.to_raw_nodes();
-        serde_jsonrc::to_string_pretty(&raw_nodes).expect("Failed to serialize nodes to JSON")
     }
 }

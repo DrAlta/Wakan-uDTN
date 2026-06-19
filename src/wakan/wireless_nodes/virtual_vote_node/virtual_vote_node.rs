@@ -12,7 +12,7 @@ pub struct VirtualVoteNode<MessageId, NodeAddress> {
     virtual_vote: VirtualVote<MessageId, NodeAddress>,
 }
 impl<MessageId: std::hash::Hash + Ord + Clone, NodeAddress: std::cmp::PartialEq + Ord + Clone>
-    WirelessNode<VirtualVotePacket<MessageId, NodeAddress>>
+    WirelessNode<VirtualVotePacket<MessageId, NodeAddress>, ()>
     for VirtualVoteNode<MessageId, NodeAddress>
 {
     fn tick(
@@ -61,7 +61,7 @@ impl<MessageId: std::hash::Hash + Ord + Clone, NodeAddress: std::cmp::PartialEq 
         }
     }
 
-    fn new(id: NodeId) -> Self {
+    fn new(id: NodeId, _config: ()) -> Self {
         Self {
             id,
             virtual_vote: VirtualVote::new(),

@@ -4,7 +4,7 @@ use super::{BeepyNode, BeepyPacket};
 use crate::frontends::util::{draw_directed_edges, draw_graph_nodes};
 use crate::wakan_sim::{Frontend, Time, WakamSim};
 
-impl Frontend for WakamSim<BeepyPacket, BeepyNode> {
+impl Frontend for WakamSim<BeepyPacket, BeepyNode, ()> {
     type Settings = (f32, f32, f32);
     const SETTINGS: Self::Settings = (7.0, 10.0, 0.0);
     async fn tick_sim(&mut self) {
@@ -17,7 +17,7 @@ pub async fn tick_sim(
     arrow_head_size: f32,
     node_size: f32,
     time_per_tick: f32,
-    sim: &mut WakamSim<BeepyPacket, BeepyNode>,
+    sim: &mut WakamSim<BeepyPacket, BeepyNode, ()>,
 ) {
     let mut time = 0.0;
 

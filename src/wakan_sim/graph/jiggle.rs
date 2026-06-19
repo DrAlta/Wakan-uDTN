@@ -4,7 +4,7 @@ use crate::wakan_sim::graph::Graph;
 use crate::wakan_sim::WirelessNode;
 use crate::Number;
 
-impl<P, N: WirelessNode<P>> Graph<P, N> {
+impl<P, N: WirelessNode<P, C>, C> Graph<P, N, C> {
     pub fn jiggle<R: Rng>(
         &mut self,
         max_offset: Number,

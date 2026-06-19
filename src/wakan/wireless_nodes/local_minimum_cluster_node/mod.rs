@@ -6,5 +6,6 @@ mod traits;
 
 mod types;
 pub use types::{LocalMinimumClusterNode, LocalMinimumClusterPacket};
+pub type LocalMinimumClusterConfig = ();
 
 const MAX_AGE: u64 = 25;

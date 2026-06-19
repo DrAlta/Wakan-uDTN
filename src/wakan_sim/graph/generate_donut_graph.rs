@@ -5,13 +5,14 @@ use qol::{logy, PushOrInsert};
 
 use crate::wakan_sim::{Graph, NodeId, RawNode, WirelessNode};
 
-impl<P, N: WirelessNode<P>> Graph<P, N> {
-    pub fn generate_donut_graph(
+impl<P, N: WirelessNode<P, C>, C> Graph<P, N, C> {
+    pub fn generate_donut_graph<G: Fn(NodeId) -> C>(
         thinkness: usize,
         gap: usize,
         spacing: f32,
         kerning: Point,
-    ) -> Graph<P, N> {
+        gen_config: G,
+    ) -> Graph<P, N, C> {
         let y_spacing = spacing * 0.86602540378;
         // Step 1: Create RawNodes with random positions
         let mut raw_nodes = Vec::new();
@@ -96,6 +97,7 @@ impl<P, N: WirelessNode<P>> Graph<P, N> {
                 };
                 logy!("trace-donut-links", "{id}: {outbound_links:?}");
                 raw_nodes.push(RawNode {
+                    config: gen_config(id.clone()),
                     id,
                     x,
                     y,
@@ -160,6 +162,7 @@ impl<P, N: WirelessNode<P>> Graph<P, N> {
                 logy!("trace-donut-links", "{id}: {outbound_links:?}");
 
                 raw_nodes.push(RawNode {
+                    config: gen_config(id.clone()),
                     id,
                     x,
                     y,
@@ -221,6 +224,7 @@ impl<P, N: WirelessNode<P>> Graph<P, N> {
                 logy!("trace-donut-links", "{id} : {outbound_links:?}");
 
                 raw_nodes.push(RawNode {
+                    config: gen_config(id.clone()),
                     id,
                     x,
                     y,
@@ -264,6 +268,7 @@ impl<P, N: WirelessNode<P>> Graph<P, N> {
                 logy!("trace-donut-links", "{id} : {outbound_links:?}");
 
                 raw_nodes.push(RawNode {
+                    config: gen_config(id.clone()),
                     id,
                     x,
                     y,
@@ -306,6 +311,7 @@ impl<P, N: WirelessNode<P>> Graph<P, N> {
                 logy!("trace-donut-links", "{id} : {outbound_links:?}");
 
                 raw_nodes.push(RawNode {
+                    config: gen_config(id.clone()),
                     id,
                     x,
                     y,
@@ -361,6 +367,7 @@ impl<P, N: WirelessNode<P>> Graph<P, N> {
                 logy!("trace-donut-links", "{id}: {outbound_links:?}");
 
                 raw_nodes.push(RawNode {
+                    config: gen_config(id.clone()),
                     id,
                     x,
                     y,

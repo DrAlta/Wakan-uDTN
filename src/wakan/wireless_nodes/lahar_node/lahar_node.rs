@@ -4,6 +4,8 @@ use crate::wakan::modules::lahar_routing::LaharRouting;
 use crate::wakan::wireless_nodes::lahar_node::LaharPacket;
 use crate::wakan_sim::{NodeId, Radio, RecievedTime, Time, Transmission, WirelessNode};
 
+use super::LaharConfig;
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LaharNode {
     // sim state
@@ -11,7 +13,7 @@ pub struct LaharNode {
     pub(super) lahar_routing: LaharRouting,
     pub(super) need_to_broadcast_hlu: bool,
 }
-impl WirelessNode<LaharPacket> for LaharNode {
+impl WirelessNode<LaharPacket, LaharConfig> for LaharNode {
     fn tick(
         &mut self,
         now: Time,
@@ -57,7 +59,7 @@ impl WirelessNode<LaharPacket> for LaharNode {
         Ok(transmissions)
     }
 
-    fn new(id: NodeId) -> Self {
+    fn new(id: NodeId, _config: LaharConfig) -> Self {
         LaharNode {
             id,
             lahar_routing: LaharRouting::new(),
