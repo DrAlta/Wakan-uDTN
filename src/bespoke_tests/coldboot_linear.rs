@@ -763,10 +763,16 @@ processed += 1;
                     let current = &self.nodes[rx_idx].buckets[layer][slot];
                     let improve = match current {
                         None => true,
-                        Some(cur) => {
+                      Some(cur) => {
+                          let cur_fwd_hops = cur
+                              .forwarder
+                              .and_then(|f| self.nodes[rx_idx].guru_knowledge.get(&f))
+                              .map(|p| p.len() - 1)
+                                .unwrap_or(0);
                             !cur.is_anchor
                                 || cur.forwarder.is_none()
                                 || total_hops < cur.hops_to_rep
+                                || (total_hops == cur.hops_to_rep && hop_to_sender > cur_fwd_hops)
                         }
                     };
                     if improve {
@@ -882,15 +888,22 @@ processed += 1;
                             let fwd_pos = full_taken.iter().position(|&x| x == best_fwd).unwrap();
                             let total_hops = hops_to_fwd + fwd_pos;
 
-                            let current = &self.nodes[rx_idx].buckets[target_layer][target_slot];
-                            let improve = match current {
-                                None => true,
-                                Some(cur) => {
-                                    !cur.is_anchor
-                                        || cur.forwarder.is_none()
-                                        || total_hops < cur.hops_to_rep
-                                }
-                            };
+                          let current = &self.nodes[rx_idx].buckets[target_layer][target_slot];
+                          let improve = match current {
+                              None => true,
+                              Some(cur) => {
+                                  let cur_fwd_hops = cur
+                                      .forwarder
+                                      .and_then(|f| self.nodes[rx_idx].guru_knowledge.get(&f))
+                                      .map(|p| p.len() - 1)
+                                      .unwrap_or(0);
+                                  !cur.is_anchor
+                                      || cur.forwarder.is_none()
+                                      || total_hops < cur.hops_to_rep
+                                      || (total_hops == cur.hops_to_rep
+                                          && hops_to_fwd > cur_fwd_hops)
+                              }
+                          };
                             if improve {
                                 self.nodes[rx_idx].buckets[target_layer][target_slot] =
                                     Some(BucketSlot {
