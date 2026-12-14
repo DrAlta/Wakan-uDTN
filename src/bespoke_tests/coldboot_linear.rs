@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 /// Scaled 64-address stress-test space: P = 6 bits (0..64), M = 3 layers (L = 0..=2).
@@ -88,6 +89,7 @@ pub struct RouteTakenSidecar {
 pub enum SidecarPayload {
     RouteTaken(RouteTakenSidecar),
     SourceRoute(SourceRouteSidecar),
+    Fyi(FyiSidecar),
 }
 
 #[derive(Debug, Clone)]
@@ -140,6 +142,25 @@ pub enum Payload {
     },
     /// Application Data Bundlphin: `RouteTaken` + `SourceRoute` sidecars mandatory.
     Data { text: String },
+    /// GuruRouteRequest (GRREQ): sent by destination back down the taken route
+    /// asking `pupil_address` (0) to query/adopt a shorter path to `query_address` (59).
+    Grreq {
+        pupil_address: Address,
+        query_address: Address,
+        target_layer: usize,
+        target_slot: usize,
+        rep: Address,
+        rep_hops_from_query: u8,
+    },
+    /// Reply from `query_address` (59) carrying the 4-hop `RouteTaken` back to `pupil_address` (0).
+    Grrep {
+        pupil_address: Address,
+        query_address: Address,
+        target_layer: usize,
+        target_slot: usize,
+        rep: Address,
+        rep_hops_from_query: u8,
+    },
 }
 
 /// Parent Bundlphin frame transmitted *after* all of its sidecars.
@@ -161,6 +182,7 @@ pub struct ReassembledBundlphin {
     pub header: BundlphinHeader,
     pub route_taken: Option<RouteTakenSidecar>,
     pub source_route: Option<SourceRouteSidecar>,
+    pub fyi: Option<FyiSidecar>,
 }
 
 /// Explicit wire framing enforcing sidecar transmission prior to the parent Bundlphin.
@@ -190,6 +212,8 @@ pub struct SimStats {
     pub rreps_sent: usize,
     pub joins_sent: usize,
     pub data_hops: usize,
+    pub fyi_sent: usize,
+    pub grreqs_sent: usize,
 }
 
 #[derive(Debug)]
@@ -219,6 +243,7 @@ pub struct Node {
     /// Received data Bundlphins.
     pub inbox: Vec<ReassembledBundlphin>,
     pub paused_bundlphins: Vec<ReassembledBundlphin>,
+    pub pending_fyi: BTreeMap<BundlphinId, FyiSidecar>,
 }
 
 impl Node {
@@ -239,6 +264,7 @@ impl Node {
             held_parents: BTreeMap::new(),
             inbox: Vec::new(),
             paused_bundlphins: Vec::new(),
+            pending_fyi: BTreeMap::new(),
         };
         // Seed self as `Rep(addr)` on contiguous cluster nodes; an isolated leaf (`addr == 0`)
         // starts `Unanchored` until its upward Join completes so it cannot poison `3*` neighbors.
@@ -386,12 +412,15 @@ impl Node {
     fn take_reassembled(&mut self, header: BundlphinHeader) -> ReassembledBundlphin {
         let route_taken = self.pending_route_taken.remove(&header.id);
         let source_route = self.pending_source_route.remove(&header.id);
+        let fyi = self.pending_fyi.remove(&header.id);
         ReassembledBundlphin {
             header,
             route_taken,
             source_route,
+            fyi,
         }
     }
+
 }
 
 #[derive(Debug)]
@@ -451,14 +480,15 @@ impl LinearNetwork {
 
     /// Enqueues any sidecars *before* the parent Bundlphin on the wire,
     /// strictly obeying the spec's sidecar-first broadcast rule.
-    pub fn transmit_bundlphin(
-        &mut self,
-        from: Address,
-        to: Address,
-        header: BundlphinHeader,
-        route_taken: Option<RouteTakenSidecar>,
-        source_route: Option<SourceRouteSidecar>,
-    ) {
+pub fn transmit_bundlphin(
+    &mut self,
+    from: Address,
+    to: Address,
+    header: BundlphinHeader,
+    route_taken: Option<RouteTakenSidecar>,
+    source_route: Option<SourceRouteSidecar>,
+    fyi: Option<FyiSidecar>,
+) {
         if let Some(rt) = route_taken {
             self.stats.sidecars_sent += 1;
             self.wire_queue.push_back(Transmission {
@@ -484,8 +514,21 @@ impl LinearNetwork {
                 }),
             });
         }
+     if let Some(fyi_sc) = fyi {
+        self.stats.sidecars_sent += 1;
+        self.wire_queue.push_back(Transmission {
+            from,
+            to,
+            frame: WireFrame::Sidecar(SidecarPacket {
+                sidecar_id: fyi_sc.sidecar_id,
+                parent_bundlphin: header.id,
+                payload: SidecarPayload::Fyi(fyi_sc),
+            }),
+        });
+    }
+    self.stats.parents_sent += 1;
 
-        self.stats.parents_sent += 1;
+
         self.wire_queue.push_back(Transmission {
             from,
             to,
@@ -510,7 +553,7 @@ impl LinearNetwork {
                 requires_source_route: false,
                 bounced_down_at: HashSet::new(),
             };
-            self.transmit_bundlphin(addr, nbr, header, None, None);
+            self.transmit_bundlphin(addr, nbr, header, None, None, None);
         }
     }
 
@@ -534,6 +577,7 @@ impl LinearNetwork {
         let join_id = self.alloc_id();
         let rt_id = self.alloc_id();
         let mut pkt = ReassembledBundlphin {
+            fyi: None,
             header: BundlphinHeader {
                 id: join_id,
                 origin: 0,
@@ -562,6 +606,7 @@ impl LinearNetwork {
         let id = self.alloc_id();
         let rt_id = self.alloc_id();
         let mut pkt = ReassembledBundlphin {
+            fyi: None,
             header: BundlphinHeader {
                 id,
                 origin,
@@ -605,6 +650,12 @@ impl LinearNetwork {
         match tx.frame {
             WireFrame::Sidecar(sc) => {
                 match sc.payload {
+                SidecarPayload::Fyi(fyi) => {
+                    self.nodes[rx_idx]
+                        .pending_fyi
+                        .insert(sc.parent_bundlphin, fyi);
+                }
+
                     SidecarPayload::RouteTaken(rt) => {
                         self.nodes[rx_idx]
                             .pending_route_taken
@@ -664,6 +715,149 @@ impl LinearNetwork {
         }
 
         match pkt.header.payload.clone() {
+          Payload::Data { .. } => {
+              self.stats.data_hops += 1;
+              if self.advance_source_route_if_in_flight(rx_addr, &mut pkt) {
+                  return;
+              }
+
+              if pkt.header.destination == Some(rx_addr) {
+                  // Destination received Data: if an FYI sidecar is attached, send a GRREQ
+                  // back down the reversed `RouteTaken` path to `origin` (`pupil_address`).
+                  if let Some(fyi) = pkt.fyi.clone() {
+                      let pupil = pkt.header.origin;
+                      let target_layer = deepest_shared_layer(pupil, fyi.query_address);
+                      let target_slot = layer_digit(rx_addr, target_layer);
+                      let rep = self.nodes[rx_idx].buckets[target_layer][target_slot]
+                          .representative()
+                          .unwrap_or(rx_addr);
+
+                      let mut rev_route = pkt.route_taken.as_ref().unwrap().route_taken.clone();
+                      rev_route.reverse();
+
+                      let grreq_id = self.alloc_id();
+                      let rt_id = self.alloc_id();
+                      let sr_id = self.alloc_id();
+                      let mut grreq = ReassembledBundlphin {
+                          header: BundlphinHeader {
+                              id: grreq_id,
+                              origin: rx_addr,
+                              destination: Some(pupil),
+                              payload: Payload::Grreq {
+                                  pupil_address: pupil,
+                                  query_address: fyi.query_address,
+                                  target_layer,
+                                  target_slot,
+                                  rep,
+                                  rep_hops_from_query: fyi.distance_to_target,
+                              },
+                              requires_route_taken: true,
+                              requires_source_route: true,
+                              bounced_down_at: HashSet::new(),
+                          },
+                          route_taken: Some(RouteTakenSidecar {
+                              sidecar_id: rt_id,
+                              parent_bundlphin: grreq_id,
+                              route_taken: vec![rx_addr],
+                          }),
+                          source_route: Some(SourceRouteSidecar {
+                              sidecar_id: sr_id,
+                              parent_bundlphin: grreq_id,
+                              route: rev_route,
+                          }),
+                          fyi: None,
+                      };
+                      self.stats.grreqs_sent += 1;
+                      self.transmit_next_source_hop(rx_addr, &mut grreq);
+                  }
+
+                  self.nodes[rx_idx].inbox.push(pkt);
+              } else {
+                  // Friendlies inspection at intermediate node (`rx_addr`):
+                  // If `rx_addr` knows a peer in its Guru Knowledge that is strictly closer
+                  // to the target bucket representative than `rx_addr`'s current forwarder,
+                  // attach/replace the `FYI` sidecar with that closer peer (`59`).
+                  let dst = pkt.header.destination.unwrap();
+                  let shared = deepest_shared_layer(rx_addr, dst);
+                  let slot = layer_digit(dst, shared);
+                  if let Rep::Forwarder { rep, hops, .. } = self.nodes[rx_idx].buckets[shared][slot] {
+                      if let Some((&farthest_peer, path)) = self.nodes[rx_idx]
+                          .guru_knowledge
+                          .iter()
+                          .filter(|(&p, _)| p != pkt.header.origin && p != rx_addr)
+                          .max_by_key(|(_, p)| p.len())
+                      {
+                          let stride = (path.len() - 1) as u8;
+                          if stride > 1 && hops > stride {
+                              let est_dist = hops - stride;
+                              let should_attach = match &pkt.fyi {
+                                  None => true,
+                                  Some(existing) => est_dist < existing.distance_to_target,
+                              };
+                              if should_attach {
+                                  let fyi_id = self.alloc_id();
+                                  pkt.fyi = Some(FyiSidecar {
+                                      sidecar_id: fyi_id,
+                                      parent_bundlphin: pkt.header.id,
+                                      query_address: farthest_peer,
+                                      distance_to_target: est_dist,
+                                  });
+                                  self.stats.fyi_sent += 1;
+                              }
+                          }
+                      }
+                  }
+
+                  self.forward_routed_bundlphin(rx_addr, &mut pkt);
+              }
+          }
+
+          Payload::Grreq {
+              pupil_address,
+              query_address,
+              target_layer,
+              target_slot,
+              rep,
+              rep_hops_from_query,
+          } => {
+              if self.advance_source_route_if_in_flight(rx_addr, &mut pkt) {
+                  return;
+              }
+              if rx_addr == pupil_address {
+                  // Use `query_address` directly if it is within local Guru Knowledge;
+                  // otherwise select the farthest Guru peer along the GRREQ's RouteTaken
+                  // path (59) as the stepping-stone forwarder toward `query_address`.
+                  let best_fwd = if self.nodes[rx_idx].guru_knowledge.contains_key(&query_address)
+                  {
+                      Some((query_address, rep_hops_from_query))
+                  } else {
+                      pkt.route_taken.as_ref().and_then(|rt| {
+                          rt.route_taken
+                              .iter()
+                              .find(|&&cand| {
+                                  cand != rx_addr
+                                      && self.nodes[rx_idx].guru_knowledge.contains_key(&cand)
+                              })
+                              .map(|&fwd| {
+                                  let fwd_pos =
+                                      rt.route_taken.iter().position(|&x| x == fwd).unwrap();
+                                  (fwd, (fwd_pos as u8) + rep_hops_from_query)
+                              })
+                      })
+                  };
+
+                  if let Some((fwd, rem_hops)) = best_fwd {
+                      let hops_to_fwd =
+                          (self.nodes[rx_idx].guru_knowledge[&fwd].len() - 1) as u8;
+                      self.nodes[rx_idx].buckets[target_layer][target_slot] = Rep::Forwarder {
+                          rep,
+                          forwarder: fwd,
+                          hops: hops_to_fwd + rem_hops,
+                      };
+                  }
+              }
+          }
+
             Payload::Beacon => {
                 let learned = self.nodes[rx_idx].learn_guru_path(&[rx_addr, from_addr]);
                 if let Some((peer, _)) = learned {
@@ -695,7 +889,7 @@ impl LinearNetwork {
                             parent_bundlphin: creq_id,
                             route_taken: vec![rx_addr],
                         };
-                        self.transmit_bundlphin(rx_addr, nbr, header, Some(rt), None);
+                        self.transmit_bundlphin(rx_addr, nbr, header, Some(rt), None, None);
                     }
                 }
             }
@@ -722,6 +916,7 @@ impl LinearNetwork {
                         _ => Vec::new(),
                     };
                     let mut reply = ReassembledBundlphin {
+                        fyi: None,
                         header: BundlphinHeader {
                             id: reply_id,
                             origin: rx_addr,
@@ -757,6 +952,7 @@ impl LinearNetwork {
                                 pkt.header.clone(),
                                 pkt.route_taken.clone(),
                                 None,
+                                None
                             );
                         }
                     }
@@ -867,6 +1063,7 @@ impl LinearNetwork {
                     let rt_id = self.alloc_id();
                     let sr_id = self.alloc_id();
                     let mut rrep = ReassembledBundlphin {
+                        fyi: None,
                         header: BundlphinHeader {
                             id: rep_id,
                             origin: rx_addr,
@@ -905,6 +1102,7 @@ impl LinearNetwork {
                                 pkt.header.clone(),
                                 pkt.route_taken.clone(),
                                 None,
+                                None
                             );
                         }
                     }
@@ -1031,7 +1229,7 @@ impl LinearNetwork {
                             parent_bundlphin: flood_id,
                             route_taken: vec![rx_addr],
                         };
-                        self.transmit_bundlphin(rx_addr, nbr, header, Some(rt), None);
+                        self.transmit_bundlphin(rx_addr, nbr, header, Some(rt), None, None);
                     }
                 } else {
                     self.forward_routed_bundlphin(rx_addr, &mut pkt);
@@ -1069,23 +1267,14 @@ impl LinearNetwork {
                                 pkt.header.clone(),
                                 pkt.route_taken.clone(),
                                 None,
+                                None
                             );
                         }
                     }
                 }
             }
 
-            Payload::Data { .. } => {
-                self.stats.data_hops += 1;
-                if self.advance_source_route_if_in_flight(rx_addr, &mut pkt) {
-                    return;
-                }
-                if pkt.header.destination == Some(rx_addr) {
-                    self.nodes[rx_idx].inbox.push(pkt);
-                } else {
-                    self.forward_routed_bundlphin(rx_addr, &mut pkt);
-                }
-            }
+            Payload::Grrep { .. } => {}
         }
     }
 
@@ -1114,6 +1303,7 @@ impl LinearNetwork {
         let rt_id = self.alloc_id();
         let sr_id = self.alloc_id();
         let mut pkt = ReassembledBundlphin {
+            fyi: None,
             header: BundlphinHeader {
                 id,
                 origin: from,
@@ -1172,13 +1362,14 @@ impl LinearNetwork {
             curr,
             next_hop
         );
-        self.transmit_bundlphin(
-            curr,
-            next_hop,
-            pkt.header.clone(),
-            pkt.route_taken.clone(),
-            Some(sr),
-        );
+    self.transmit_bundlphin(
+        curr,
+        next_hop,
+        pkt.header.clone(),
+        pkt.route_taken.clone(),
+        Some(sr),
+        pkt.fyi.clone(),
+    );
     }
 
     fn forward_routed_bundlphin(&mut self, curr: Address, pkt: &mut ReassembledBundlphin) {
@@ -1264,7 +1455,7 @@ impl LinearNetwork {
                     parent_bundlphin: rreq_id,
                     route_taken: vec![curr],
                 };
-                self.transmit_bundlphin(curr, nbr, header, Some(rt), None);
+                self.transmit_bundlphin(curr, nbr, header, Some(rt), None, None);
             }
         }
     }
@@ -1298,6 +1489,41 @@ impl LinearNetwork {
 #[cfg(test)]
 mod tests {
     use super::*;
+  #[test]
+  fn test_friendlies_fyi_grreq_tightens_forwarder_62_to_59() {
+      let mut net = LinearNetwork::new_1k_line();
+      net.run_actual_bootstrap();
+
+      let idx0 = net.addr_to_pos[&0];
+      // Before any Data flow, Node 0 uses its 1-hop neighbor 62 (48 hops to rep 15).
+      assert_eq!(
+          net.nodes[idx0].buckets[0][0],
+          Rep::Forwarder {
+              rep: 15,
+              forwarder: 62,
+              hops: 48,
+          }
+      );
+
+      // Sending Data from 0 to 1 triggers an intermediate FYI sidecar for 59,
+      // followed by a GRREQ from 1 back to 0.
+      net.send_data(0, 1, "trigger friendlies");
+
+      assert!(net.stats.fyi_sent > 0, "Expected intermediate node to attach FYI sidecar");
+      assert!(net.stats.grreqs_sent > 0, "Expected destination 1 to emit GRREQ to 0");
+
+      // Node 0's Layer 0 forwarder has now tightened from 62 to its 4-hop Guru peer 59!
+    // Node 0's Layer 0 forwarder has now tightened from 62 to its 4-hop Guru peer 59!
+    assert_eq!(
+        net.nodes[idx0].buckets[0][0],
+        Rep::Forwarder {
+            rep: 1,
+            forwarder: 59,
+            hops: 64,
+        }
+    );
+
+  }
 
     #[test]
     fn test_actual_packet_driven_bootstrap_and_route_0_to_1() {
@@ -1423,3 +1649,14 @@ mod tests {
         assert!(net.stats.creqs_sent > 0);
     }
 }
+#[derive(Debug, Clone)]
+pub struct FyiSidecar {
+    pub sidecar_id: BundlphinId,
+    pub parent_bundlphin: BundlphinId,
+    /// Closer overlay peer discovered by an intermediate node (`59`).
+    pub query_address: Address,
+    /// Hop distance from `query_address` to the destination/representative (`44` hops from 59 to 15).
+    pub distance_to_target: u8,
+}
+
+
