@@ -7,18 +7,18 @@ pub const L_MAX: usize = NUM_LAYERS - 1; // 2
 pub const MAX_GURU_NEIGHBORS: usize = 4;
 pub const MAX_ADDR: u16 = (1 << P_BITS) - 2; // 62 -> 63 total nodes (0, 62..=1)
 
-pub type NodeAddress = u16;
+pub type Address = u16;
 pub type BundlphinId = u64;
 
 /// Base-4 digit (0..4) of `addr` at `layer` (0 = root/MSB, L_MAX = leaf/LSB).
-pub fn layer_digit(addr: NodeAddress, layer: usize) -> usize {
+pub fn layer_digit(addr: Address, layer: usize) -> usize {
     debug_assert!(layer < NUM_LAYERS);
     let shift = (P_BITS as usize) - 2 * (layer + 1);
     ((addr >> shift) & 0b11) as usize
 }
 
 /// Bucket prefix at `layer` (top `2 * layer` bits).
-pub fn bucket_prefix(addr: NodeAddress, layer: usize) -> u16 {
+pub fn bucket_prefix(addr: Address, layer: usize) -> u16 {
     debug_assert!(layer < NUM_LAYERS);
     if layer == 0 {
         0
@@ -29,7 +29,7 @@ pub fn bucket_prefix(addr: NodeAddress, layer: usize) -> u16 {
 }
 
 /// Deepest layer (0..=L_MAX) whose bucket contains both `a` and `b`.
-pub fn deepest_shared_layer(a: NodeAddress, b: NodeAddress) -> usize {
+pub fn deepest_shared_layer(a: Address, b: Address) -> usize {
     for layer in (0..NUM_LAYERS).rev() {
         if bucket_prefix(a, layer) == bucket_prefix(b, layer) {
             return layer;
@@ -38,29 +38,50 @@ pub fn deepest_shared_layer(a: NodeAddress, b: NodeAddress) -> usize {
     0
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BucketSlot {
-    pub representative: NodeAddress,
-    /// Next stepping stone within this node's Guru Knowledge horizon.
-    pub forwarder: Option<NodeAddress>,
-    /// Hop distance from this node to `representative`.
-    pub hops_to_rep: usize,
-    /// True if `representative` has active child structure (false for isolated leaf `0` pre-join).
-    pub is_anchor: bool,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rep {
+    /// No known representative or forwarder for this bucket (or unanchored isolated leaf).
+    Unanchored,
+    /// Direct representative within local Guru Knowledge (including `self` at 0 hops).
+    Rep(Address),
+    /// Stepping-stone peer within local Guru Knowledge leading toward `rep`.
+    Forwarder {
+        rep: Address,
+        forwarder: Address,
+        hops: u8,
+    },
+}
+
+impl Rep {
+    pub fn representative(&self) -> Option<Address> {
+        match *self {
+            Rep::Unanchored => None,
+            Rep::Rep(addr) => Some(addr),
+            Rep::Forwarder { rep, .. } => Some(rep),
+        }
+    }
+
+    pub fn next_hop(&self) -> Option<Address> {
+        match *self {
+            Rep::Unanchored => None,
+            Rep::Rep(addr) => Some(addr),
+            Rep::Forwarder { forwarder, .. } => Some(forwarder),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct SourceRouteSidecar {
     pub sidecar_id: BundlphinId,
     pub parent_bundlphin: BundlphinId,
-    pub route: Vec<NodeAddress>,
+    pub route: Vec<Address>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct RouteTakenSidecar {
     pub sidecar_id: BundlphinId,
     pub parent_bundlphin: BundlphinId,
-    pub route_taken: Vec<NodeAddress>,
+    pub route_taken: Vec<Address>,
 }
 
 #[derive(Debug, Clone)]
@@ -82,38 +103,38 @@ pub enum Payload {
     Beacon,
     /// CircuitRequest (CREQ): `RouteTaken` sidecar mandatory.
     Creq {
-        origin: NodeAddress,
-        target: NodeAddress,
+        origin: Address,
+        target: Address,
         max_hops: usize,
     },
     /// Grafting Info: `RouteTaken` + `SourceRoute` sidecars mandatory.
     GraftingInfo {
-        sender: NodeAddress,
-        entries: Vec<(usize, usize, NodeAddress, usize, bool)>,
+        sender: Address,
+        entries: Vec<(usize, usize, Address, u8)>, // (layer, slot, rep, hops)
     },
     /// Bucket-targeted RREQ: `RouteTaken` sidecar mandatory.
     BucketRreq {
-        origin: NodeAddress,
+        origin: Address,
         target_layer: usize,
         target_prefix: u16,
         target_slot: usize,
     },
     /// BucketRrep: `RouteTaken` + `SourceRoute` sidecars mandatory.
     BucketRrep {
-        rep: NodeAddress,
+        rep: Address,
         target_layer: usize,
         target_prefix: u16,
         target_slot: usize,
     },
     /// Upward Node Join: `RouteTaken` + `SourceRoute` sidecars mandatory.
     Join {
-        joining_node: NodeAddress,
+        joining_node: Address,
         target_layer: usize,
         target_slot: usize,
     },
     /// Terminal Bucket Overlay flood: `RouteTaken` sidecar mandatory.
     OverlayFlood {
-        joining_node: NodeAddress,
+        joining_node: Address,
         layer: usize,
         bucket_prefix: u16,
     },
@@ -125,13 +146,13 @@ pub enum Payload {
 #[derive(Debug, Clone)]
 pub struct BundlphinHeader {
     pub id: BundlphinId,
-    pub origin: NodeAddress,
-    pub destination: Option<NodeAddress>,
+    pub origin: Address,
+    pub destination: Option<Address>,
     pub payload: Payload,
     pub requires_route_taken: bool,
     pub requires_source_route: bool,
     /// Tracks `(node, layer)` pairs that already bounced down to prevent loops.
-    pub bounced_down_at: HashSet<(NodeAddress, usize)>,
+    pub bounced_down_at: HashSet<(Address, usize)>,
 }
 
 /// Reassembled Bundlphin once all mandatory sidecars have arrived at the receiving node.
@@ -152,8 +173,8 @@ pub enum WireFrame {
 /// One 1-hop physical transmission on the Undernet wire.
 #[derive(Debug, Clone)]
 pub struct Transmission {
-    pub from: NodeAddress,
-    pub to: NodeAddress,
+    pub from: Address,
+    pub to: Address,
     pub frame: WireFrame,
 }
 
@@ -173,13 +194,13 @@ pub struct SimStats {
 
 #[derive(Debug)]
 pub struct Node {
-    pub addr: NodeAddress,
+    pub addr: Address,
     pub line_pos: usize,
-    pub physical_links: Vec<NodeAddress>,
+    pub physical_links: Vec<Address>,
     /// Guru Knowledge: capped at `MAX_GURU_NEIGHBORS` closest physical nodes.
-    pub guru_knowledge: BTreeMap<NodeAddress, Vec<NodeAddress>>,
+    pub guru_knowledge: BTreeMap<Address, Vec<Address>>,
     /// `NUM_LAYERS` layers, 4 child slots per layer.
-    pub buckets: [[Option<BucketSlot>; 4]; NUM_LAYERS],
+    pub buckets: [[Rep; 4]; NUM_LAYERS],
     /// Seen `(parent_id, sidecar_id)` pairs for source-route deduplication.
     pub seen_sidecars: HashSet<(BundlphinId, BundlphinId)>,
     /// Seen flooded Bundlphin IDs (`Creq`, `BucketRreq`, `OverlayFlood`).
@@ -187,27 +208,27 @@ pub struct Node {
     /// Prevents duplicate `BucketRreq` floods for the same `(layer, prefix, slot)`.
     pub pending_bucket_rreqs: HashSet<(usize, u16, usize)>,
     /// Deduplicates identical `GraftingInfo` snapshots sent to a peer.
-    pub last_sent_grafting: BTreeMap<NodeAddress, Vec<(usize, usize, NodeAddress, usize, bool)>>,
+    pub last_sent_grafting: BTreeMap<Address, Vec<(usize, usize, Address, u8)>>,
     /// Tracks 1-hop neighbors for which a `CREQ` discovery has already been initiated.
-    pub creq_sent_to: HashSet<NodeAddress>,
+    pub creq_sent_to: HashSet<Address>,
     /// Sidecar reassembly buffers keyed by `parent_bundlphin`.
     pub pending_route_taken: BTreeMap<BundlphinId, RouteTakenSidecar>,
     pub pending_source_route: BTreeMap<BundlphinId, SourceRouteSidecar>,
     /// Parent Bundlphins held until all mandatory sidecars arrive.
-    pub held_parents: BTreeMap<BundlphinId, (NodeAddress, BundlphinHeader)>,
+    pub held_parents: BTreeMap<BundlphinId, (Address, BundlphinHeader)>,
     /// Received data Bundlphins.
     pub inbox: Vec<ReassembledBundlphin>,
     pub paused_bundlphins: Vec<ReassembledBundlphin>,
 }
 
 impl Node {
-    pub fn new(addr: NodeAddress, line_pos: usize) -> Self {
+    pub fn new(addr: Address, line_pos: usize) -> Self {
         let mut node = Self {
             addr,
             line_pos,
             physical_links: Vec::new(),
             guru_knowledge: BTreeMap::new(),
-            buckets: Default::default(),
+            buckets: [[Rep::Unanchored; 4]; NUM_LAYERS],
             seen_sidecars: HashSet::new(),
             seen_floods: HashSet::new(),
             pending_bucket_rreqs: HashSet::new(),
@@ -219,20 +240,33 @@ impl Node {
             inbox: Vec::new(),
             paused_bundlphins: Vec::new(),
         };
-        for layer in 0..NUM_LAYERS {
-            let slot = layer_digit(addr, layer);
-            node.buckets[layer][slot] = Some(BucketSlot {
-                representative: addr,
-                forwarder: None,
-                hops_to_rep: 0,
-                is_anchor: addr != 0,
-            });
+        // Seed self as `Rep(addr)` on contiguous cluster nodes; an isolated leaf (`addr == 0`)
+        // starts `Unanchored` until its upward Join completes so it cannot poison `3*` neighbors.
+        if addr != 0 {
+            for layer in 0..NUM_LAYERS {
+                let slot = layer_digit(addr, layer);
+                node.buckets[layer][slot] = Rep::Rep(addr);
+            }
         }
         node
     }
 
+    /// Returns total hop distance from `self` to the target representative stored in `rep`.
+    fn hops_for_rep(&self, rep: Rep) -> usize {
+        match rep {
+            Rep::Unanchored => usize::MAX,
+            Rep::Rep(r) if r == self.addr => 0,
+            Rep::Rep(r) => self
+                .guru_knowledge
+                .get(&r)
+                .map(|p| p.len() - 1)
+                .unwrap_or(usize::MAX),
+            Rep::Forwarder { hops, .. } => hops as usize,
+        }
+    }
+
     /// Learns or updates a physical path in Guru Knowledge, enforcing the neighbor cap.
-    fn learn_guru_path(&mut self, path: &[NodeAddress]) -> Option<(NodeAddress, usize)> {
+    fn learn_guru_path(&mut self, path: &[Address]) -> Option<(Address, usize)> {
         if path.len() < 2 {
             return None;
         }
@@ -241,6 +275,17 @@ impl Node {
             return None;
         }
         let new_hops = path.len() - 1;
+
+        // Promote any `Forwarder { rep, .. }` to direct `Rep(rep)` if `rep` is now in Guru Knowledge.
+        for layer in 0..NUM_LAYERS {
+            for slot in 0..4 {
+                if let Rep::Forwarder { rep, .. } = self.buckets[layer][slot] {
+                    if rep == target {
+                        self.buckets[layer][slot] = Rep::Rep(rep);
+                    }
+                }
+            }
+        }
 
         if let Some(existing) = self.guru_knowledge.get(&target) {
             if new_hops < existing.len() - 1 {
@@ -270,7 +315,7 @@ impl Node {
     }
 
     /// Extracts sub-paths from any `RouteTaken` sidecar (passive eavesdropping).
-    fn eavesdrop_route_taken(&mut self, route_taken: &[NodeAddress]) -> Vec<(NodeAddress, usize)> {
+    fn eavesdrop_route_taken(&mut self, route_taken: &[Address]) -> Vec<(Address, usize)> {
         let mut learned = Vec::new();
         let Some(my_pos) = route_taken.iter().position(|&x| x == self.addr) else {
             return learned;
@@ -286,7 +331,7 @@ impl Node {
         }
 
         for start in (0..my_pos).rev() {
-            let mut rev_slice: Vec<NodeAddress> = route_taken[start..=my_pos].to_vec();
+            let mut rev_slice: Vec<Address> = route_taken[start..=my_pos].to_vec();
             rev_slice.reverse();
             if rev_slice.len() - 1 <= MAX_GURU_NEIGHBORS {
                 if let Some(info) = self.learn_guru_path(&rev_slice) {
@@ -299,20 +344,23 @@ impl Node {
     }
 
     /// Builds a `GraftingInfo` payload for `peer` covering shared layers `0..=shared`.
-    fn compose_grafting_info(&self, peer: NodeAddress) -> Option<Payload> {
+    fn compose_grafting_info(&self, peer: Address) -> Option<Payload> {
         let shared = deepest_shared_layer(self.addr, peer);
         let mut entries = Vec::new();
 
         for layer in 0..=shared {
             for slot in 0..4 {
-                let my_own_slot = slot == layer_digit(self.addr, layer);
-                let Some(bs) = &self.buckets[layer][slot] else {
-                    continue;
-                };
-                if my_own_slot && bs.is_anchor {
-                    entries.push((layer, slot, self.addr, 0, true));
-                } else if bs.forwarder.is_some() && bs.is_anchor {
-                    entries.push((layer, slot, bs.representative, bs.hops_to_rep, true));
+                match self.buckets[layer][slot] {
+                    Rep::Unanchored => {}
+                    Rep::Rep(rep) => {
+                        let hops = self.hops_for_rep(Rep::Rep(rep));
+                        if hops < usize::MAX {
+                            entries.push((layer, slot, rep, hops as u8));
+                        }
+                    }
+                    Rep::Forwarder { rep, hops, .. } => {
+                        entries.push((layer, slot, rep, hops));
+                    }
                 }
             }
         }
@@ -328,7 +376,8 @@ impl Node {
     }
 
     fn has_all_mandatory_sidecars(&self, header: &BundlphinHeader) -> bool {
-        let rt_ok = !header.requires_route_taken || self.pending_route_taken.contains_key(&header.id);
+        let rt_ok =
+            !header.requires_route_taken || self.pending_route_taken.contains_key(&header.id);
         let sr_ok =
             !header.requires_source_route || self.pending_source_route.contains_key(&header.id);
         rt_ok && sr_ok
@@ -349,14 +398,14 @@ impl Node {
 pub struct LinearNetwork {
     /// Physical line order: `[0, MAX_ADDR, ..., 2, 1]`.
     pub nodes: Vec<Node>,
-    pub addr_to_pos: BTreeMap<NodeAddress, usize>,
+    pub addr_to_pos: BTreeMap<Address, usize>,
     pub wire_queue: VecDeque<Transmission>,
     pub stats: SimStats,
     next_id: BundlphinId,
 }
 
 impl LinearNetwork {
-    pub fn new_line() -> Self {
+    pub fn new_1k_line() -> Self {
         let mut order = Vec::with_capacity((MAX_ADDR + 1) as usize);
         order.push(0);
         for addr in (1..=MAX_ADDR).rev() {
@@ -404,8 +453,8 @@ impl LinearNetwork {
     /// strictly obeying the spec's sidecar-first broadcast rule.
     pub fn transmit_bundlphin(
         &mut self,
-        from: NodeAddress,
-        to: NodeAddress,
+        from: Address,
+        to: Address,
         header: BundlphinHeader,
         route_taken: Option<RouteTakenSidecar>,
         source_route: Option<SourceRouteSidecar>,
@@ -445,7 +494,7 @@ impl LinearNetwork {
     }
 
     /// Wakes up a node on the physical Undernet by broadcasting a 1-hop `Beacon`.
-    pub fn boot_node(&mut self, addr: NodeAddress) {
+    pub fn boot_node(&mut self, addr: Address) {
         let idx = self.addr_to_pos[&addr];
         let links = self.nodes[idx].physical_links.clone();
         let id = self.alloc_id();
@@ -509,7 +558,7 @@ impl LinearNetwork {
         self.forward_routed_bundlphin(0, &mut pkt);
     }
 
-    pub fn send_data(&mut self, origin: NodeAddress, destination: NodeAddress, text: &str) -> usize {
+    pub fn send_data(&mut self, origin: Address, destination: Address, text: &str) -> usize {
         let id = self.alloc_id();
         let rt_id = self.alloc_id();
         let mut pkt = ReassembledBundlphin {
@@ -537,17 +586,13 @@ impl LinearNetwork {
 
     pub fn drain_wire(&mut self, max_events: usize) -> usize {
         let mut processed = 0;
-
         while let Some(tx) = self.wire_queue.pop_front() {
-if processed <= 6 { eprintln!("P3 #{}: {} -> {} {:?}", processed, tx.from, tx.to, tx.frame); }
-if processed > max_events - 4 { eprintln!("END #{}: {} -> {} {:?}", processed, tx.from, tx.to, tx.frame); }
-processed += 1;
+            processed += 1;
             assert!(
                 processed <= max_events,
                 "Wire event limit ({}) exceeded; possible routing or flood loop",
                 max_events
             );
-
             self.handle_transmission(tx);
         }
         processed
@@ -572,8 +617,9 @@ processed += 1;
                     }
                 }
 
-                // Release held parent Bundlphin if all mandatory sidecars have now arrived.
-                if let Some((_, held_header)) = self.nodes[rx_idx].held_parents.get(&sc.parent_bundlphin) {
+                if let Some((_, held_header)) =
+                    self.nodes[rx_idx].held_parents.get(&sc.parent_bundlphin)
+                {
                     if self.nodes[rx_idx].has_all_mandatory_sidecars(held_header) {
                         let (orig_from, header) = self.nodes[rx_idx]
                             .held_parents
@@ -587,7 +633,6 @@ processed += 1;
 
             WireFrame::ParentBundlphin(header) => {
                 if !self.nodes[rx_idx].has_all_mandatory_sidecars(&header) {
-                    // Hold parent Bundlphin until mandatory sidecars arrive.
                     self.stats.parents_held_for_sidecar += 1;
                     self.nodes[rx_idx]
                         .held_parents
@@ -602,13 +647,12 @@ processed += 1;
 
     fn process_reassembled_bundlphin(
         &mut self,
-        from_addr: NodeAddress,
-        rx_addr: NodeAddress,
+        from_addr: Address,
+        rx_addr: Address,
         mut pkt: ReassembledBundlphin,
     ) {
         let rx_idx = self.addr_to_pos[&rx_addr];
 
-        // Append receiver to RouteTaken sidecar and passively eavesdrop.
         if let Some(ref mut rt) = pkt.route_taken {
             if rt.route_taken.last() != Some(&rx_addr) {
                 rt.route_taken.push(rx_addr);
@@ -621,7 +665,6 @@ processed += 1;
 
         match pkt.header.payload.clone() {
             Payload::Beacon => {
-                // Ensure 1-hop link is in Guru Knowledge and trigger bounded CREQ discovery.
                 let learned = self.nodes[rx_idx].learn_guru_path(&[rx_addr, from_addr]);
                 if let Some((peer, _)) = learned {
                     self.on_new_guru_peer(rx_addr, peer);
@@ -725,13 +768,13 @@ processed += 1;
                     return;
                 }
 
-                // Non-anchor leaves (like Node 0 pre-join) cannot act as transit forwarders.
+                // Non-anchor leaves (whose own Layer 0 slot is `Rep::Unanchored`)
+                // cannot act as transit forwarders.
                 let sender_idx = self.addr_to_pos[&sender];
-                let sender_is_anchor = self.nodes[sender_idx].buckets[0][layer_digit(sender, 0)]
-                    .as_ref()
-                    .map(|b| b.is_anchor)
-                    .unwrap_or(false);
-                if !sender_is_anchor {
+                if matches!(
+                    self.nodes[sender_idx].buckets[0][layer_digit(sender, 0)],
+                    Rep::Unanchored
+                ) {
                     return;
                 }
 
@@ -746,48 +789,46 @@ processed += 1;
                 let shared = deepest_shared_layer(rx_addr, sender);
                 let mut updated_any = false;
 
-                for (layer, slot, rep, sender_hops, is_anchor) in entries {
-                    if layer > shared || !is_anchor {
+                for (layer, slot, rep, sender_hops) in entries {
+                    if layer > shared {
                         continue;
                     }
-                    // Never overwrite a node's own active anchor slot with a neighbor's forwarder.
-                    if slot == layer_digit(rx_addr, layer)
-                        && self.nodes[rx_idx].buckets[layer][slot]
-                            .as_ref()
-                            .map(|c| c.is_anchor)
-                            .unwrap_or(false)
-                    {
+                    let current = self.nodes[rx_idx].buckets[layer][slot];
+                    // Never overwrite a node's own active `Rep` anchor slot.
+                    if slot == layer_digit(rx_addr, layer) && matches!(current, Rep::Rep(_)) {
                         continue;
                     }
-                    let total_hops = hop_to_sender + sender_hops;
-                    let current = &self.nodes[rx_idx].buckets[layer][slot];
+
+                    let total_hops = hop_to_sender + (sender_hops as usize);
+                    let cur_hops = self.nodes[rx_idx].hops_for_rep(current);
+                    let cur_fwd_hops = current
+                        .next_hop()
+                        .and_then(|f| self.nodes[rx_idx].guru_knowledge.get(&f))
+                        .map(|p| p.len() - 1)
+                        .unwrap_or(0);
+
                     let improve = match current {
-                        None => true,
-                      Some(cur) => {
-                          let cur_fwd_hops = cur
-                              .forwarder
-                              .and_then(|f| self.nodes[rx_idx].guru_knowledge.get(&f))
-                              .map(|p| p.len() - 1)
-                                .unwrap_or(0);
-                            !cur.is_anchor
-                                || cur.forwarder.is_none()
-                                || total_hops < cur.hops_to_rep
-                                || (total_hops == cur.hops_to_rep && hop_to_sender > cur_fwd_hops)
+                        Rep::Unanchored => true,
+                        Rep::Rep(_) | Rep::Forwarder { .. } => {
+                            total_hops < cur_hops
+                                || (total_hops == cur_hops && hop_to_sender > cur_fwd_hops)
                         }
                     };
+
                     if improve {
-                        let preserve_anchor = if slot == layer_digit(rx_addr, layer) {
-                            current.as_ref().map(|c| c.is_anchor).unwrap_or(false)
+                        let new_rep = if self.nodes[rx_idx].guru_knowledge.contains_key(&rep) {
+                            Rep::Rep(rep)
                         } else {
-                            true
+                            Rep::Forwarder {
+                                rep,
+                                forwarder: sender,
+                                hops: total_hops.min(u8::MAX as usize) as u8,
+                            }
                         };
-                        self.nodes[rx_idx].buckets[layer][slot] = Some(BucketSlot {
-                            representative: rep,
-                            forwarder: Some(sender),
-                            hops_to_rep: total_hops,
-                            is_anchor: preserve_anchor,
-                        });
-                        updated_any = true;
+                        if new_rep != current {
+                            self.nodes[rx_idx].buckets[layer][slot] = new_rep;
+                            updated_any = true;
+                        }
                     }
                 }
 
@@ -814,10 +855,10 @@ processed += 1;
                 let matches_bucket = rx_addr != origin
                     && bucket_prefix(rx_addr, target_layer) == target_prefix
                     && layer_digit(rx_addr, target_layer) == target_slot
-                    && self.nodes[rx_idx].buckets[target_layer][target_slot]
-                        .as_ref()
-                        .map(|b| b.is_anchor)
-                        .unwrap_or(false);
+                    && matches!(
+                        self.nodes[rx_idx].buckets[target_layer][target_slot],
+                        Rep::Rep(r) if r == rx_addr
+                    );
 
                 if matches_bucket {
                     let mut rev_route = rt.route_taken.clone();
@@ -869,6 +910,7 @@ processed += 1;
                     }
                 }
             }
+
             Payload::BucketRrep {
                 rep,
                 target_layer,
@@ -884,34 +926,39 @@ processed += 1;
                             .iter()
                             .find(|&&cand| self.nodes[rx_idx].guru_knowledge.contains_key(&cand))
                         {
-                            let hops_to_fwd = self.nodes[rx_idx].guru_knowledge[&best_fwd].len() - 1;
+                            let hops_to_fwd =
+                                self.nodes[rx_idx].guru_knowledge[&best_fwd].len() - 1;
                             let fwd_pos = full_taken.iter().position(|&x| x == best_fwd).unwrap();
                             let total_hops = hops_to_fwd + fwd_pos;
 
-                          let current = &self.nodes[rx_idx].buckets[target_layer][target_slot];
-                          let improve = match current {
-                              None => true,
-                              Some(cur) => {
-                                  let cur_fwd_hops = cur
-                                      .forwarder
-                                      .and_then(|f| self.nodes[rx_idx].guru_knowledge.get(&f))
-                                      .map(|p| p.len() - 1)
-                                      .unwrap_or(0);
-                                  !cur.is_anchor
-                                      || cur.forwarder.is_none()
-                                      || total_hops < cur.hops_to_rep
-                                      || (total_hops == cur.hops_to_rep
-                                          && hops_to_fwd > cur_fwd_hops)
-                              }
-                          };
+                            let current = self.nodes[rx_idx].buckets[target_layer][target_slot];
+                            let cur_hops = self.nodes[rx_idx].hops_for_rep(current);
+                            let cur_fwd_hops = current
+                                .next_hop()
+                                .and_then(|f| self.nodes[rx_idx].guru_knowledge.get(&f))
+                                .map(|p| p.len() - 1)
+                                .unwrap_or(0);
+
+                            let improve = match current {
+                                Rep::Unanchored => true,
+                                Rep::Rep(_) | Rep::Forwarder { .. } => {
+                                    total_hops < cur_hops
+                                        || (total_hops == cur_hops
+                                            && hops_to_fwd > cur_fwd_hops)
+                                }
+                            };
+
                             if improve {
                                 self.nodes[rx_idx].buckets[target_layer][target_slot] =
-                                    Some(BucketSlot {
-                                        representative: rep,
-                                        forwarder: Some(best_fwd),
-                                        hops_to_rep: total_hops,
-                                        is_anchor: true,
-                                    });
+                                    if self.nodes[rx_idx].guru_knowledge.contains_key(&rep) {
+                                        Rep::Rep(rep)
+                                    } else {
+                                        Rep::Forwarder {
+                                            rep,
+                                            forwarder: best_fwd,
+                                            hops: total_hops.min(u8::MAX as usize) as u8,
+                                        }
+                                    };
                             }
                         }
                     }
@@ -925,7 +972,6 @@ processed += 1;
                     .pending_bucket_rreqs
                     .remove(&(target_layer, target_prefix, target_slot));
 
-                // Resume any Bundlphin (such as Join) paused at `rx_addr` waiting for this RREP.
                 let resumed: Vec<ReassembledBundlphin> =
                     self.nodes[rx_idx].paused_bundlphins.drain(..).collect();
                 for mut held_pkt in resumed {
@@ -942,14 +988,25 @@ processed += 1;
                     return;
                 }
 
-                if deepest_shared_layer(rx_addr, joining_node) == target_layer && rx_addr != joining_node {
-                    let hops_taken = pkt.route_taken.as_ref().map(|r| r.route_taken.len() - 1).unwrap_or(0);
-                    self.nodes[rx_idx].buckets[target_layer][target_slot] = Some(BucketSlot {
-                        representative: joining_node,
-                        forwarder: None,
-                        hops_to_rep: hops_taken,
-                        is_anchor: false,
-                    });
+                if deepest_shared_layer(rx_addr, joining_node) == target_layer
+                    && rx_addr != joining_node
+                {
+                    let hops_taken = pkt
+                        .route_taken
+                        .as_ref()
+                        .map(|r| r.route_taken.len() - 1)
+                        .unwrap_or(0);
+                    self.nodes[rx_idx].buckets[target_layer][target_slot] =
+                        if self.nodes[rx_idx].guru_knowledge.contains_key(&joining_node) {
+                            Rep::Rep(joining_node)
+                        } else {
+                            Rep::Forwarder {
+                                rep: joining_node,
+                                forwarder: from_addr,
+                                hops: hops_taken.min(u8::MAX as usize) as u8,
+                            }
+                        };
+
                     let flood_id = self.alloc_id();
                     let rt_id = self.alloc_id();
                     self.nodes[rx_idx].seen_floods.insert(flood_id);
@@ -992,12 +1049,16 @@ processed += 1;
                 if bucket_prefix(rx_addr, layer) == target_pref {
                     let slot = layer_digit(joining_node, layer);
                     if rx_addr != joining_node {
-                        self.nodes[rx_idx].buckets[layer][slot] = Some(BucketSlot {
-                            representative: joining_node,
-                            forwarder: None,
-                            hops_to_rep: MAX_ADDR as usize,
-                            is_anchor: false,
-                        });
+                        self.nodes[rx_idx].buckets[layer][slot] =
+                            if self.nodes[rx_idx].guru_knowledge.contains_key(&joining_node) {
+                                Rep::Rep(joining_node)
+                            } else {
+                                Rep::Forwarder {
+                                    rep: joining_node,
+                                    forwarder: from_addr,
+                                    hops: MAX_ADDR as u8,
+                                }
+                            };
                     }
                     let links = self.nodes[rx_idx].physical_links.clone();
                     for nbr in links {
@@ -1028,12 +1089,12 @@ processed += 1;
         }
     }
 
-    fn on_new_guru_peer(&mut self, node_addr: NodeAddress, peer: NodeAddress) {
+    fn on_new_guru_peer(&mut self, node_addr: Address, peer: Address) {
         self.send_grafting_info(node_addr, peer);
         self.send_grafting_info(peer, node_addr);
     }
 
-    fn send_grafting_info(&mut self, from: NodeAddress, to: NodeAddress) {
+    fn send_grafting_info(&mut self, from: Address, to: Address) {
         let from_idx = self.addr_to_pos[&from];
         let Some(route) = self.nodes[from_idx].guru_knowledge.get(&to).cloned() else {
             return;
@@ -1079,7 +1140,7 @@ processed += 1;
 
     fn advance_source_route_if_in_flight(
         &mut self,
-        curr: NodeAddress,
+        curr: Address,
         pkt: &mut ReassembledBundlphin,
     ) -> bool {
         let Some(sr) = &pkt.source_route else {
@@ -1093,7 +1154,7 @@ processed += 1;
         true
     }
 
-    fn transmit_next_source_hop(&mut self, curr: NodeAddress, pkt: &mut ReassembledBundlphin) {
+    fn transmit_next_source_hop(&mut self, curr: Address, pkt: &mut ReassembledBundlphin) {
         let Some(sr) = pkt.source_route.clone() else {
             return;
         };
@@ -1120,7 +1181,7 @@ processed += 1;
         );
     }
 
-    fn forward_routed_bundlphin(&mut self, curr: NodeAddress, pkt: &mut ReassembledBundlphin) {
+    fn forward_routed_bundlphin(&mut self, curr: Address, pkt: &mut ReassembledBundlphin) {
         let curr_idx = self.addr_to_pos[&curr];
 
         // 1. Direct Guru Knowledge delivery if destination is within local horizon.
@@ -1152,13 +1213,12 @@ processed += 1;
                 continue;
             }
             let slot = layer_digit(target_addr, layer);
-            if let Some(entry) = &self.nodes[curr_idx].buckets[layer][slot] {
-                if let Some(fwd) = entry.forwarder {
-                    if fwd != curr {
-                        if let Some(route) = self.nodes[curr_idx].guru_knowledge.get(&fwd).cloned() {
-                            self.attach_and_send_source_route(curr, pkt, route);
-                            return;
-                        }
+            if let Some(next_hop) = self.nodes[curr_idx].buckets[layer][slot].next_hop() {
+                if next_hop != curr {
+                    if let Some(route) = self.nodes[curr_idx].guru_knowledge.get(&next_hop).cloned()
+                    {
+                        self.attach_and_send_source_route(curr, pkt, route);
+                        return;
                     }
                 }
             }
@@ -1168,11 +1228,12 @@ processed += 1;
         // 3. Cold-start fallback: emit bucket-targeted `BucketRreq` with mandatory `RouteTaken`.
         pkt.header.bounced_down_at.retain(|&(n, _)| n != curr);
         self.nodes[curr_idx].paused_bundlphins.push(pkt.clone());
-        let req_layer = if bucket_prefix(curr, 1) == bucket_prefix(target_addr, 1) && curr != target_addr {
-            1
-        } else {
-            0
-        };
+        let req_layer =
+            if bucket_prefix(curr, 1) == bucket_prefix(target_addr, 1) && curr != target_addr {
+                1
+            } else {
+                0
+            };
         let req_prefix = bucket_prefix(target_addr, req_layer);
         let req_slot = layer_digit(target_addr, req_layer);
         let key = (req_layer, req_prefix, req_slot);
@@ -1210,9 +1271,9 @@ processed += 1;
 
     fn attach_and_send_source_route(
         &mut self,
-        curr: NodeAddress,
+        curr: Address,
         pkt: &mut ReassembledBundlphin,
-        route: Vec<NodeAddress>,
+        route: Vec<Address>,
     ) {
         let sidecar_id = self.alloc_id();
         let curr_idx = self.addr_to_pos[&curr];
@@ -1240,7 +1301,7 @@ mod tests {
 
     #[test]
     fn test_actual_packet_driven_bootstrap_and_route_0_to_1() {
-        let mut net = LinearNetwork::new_line();
+        let mut net = LinearNetwork::new_1k_line();
         let total_wire_events = net.run_actual_bootstrap();
 
         assert!(total_wire_events > 0);
@@ -1248,8 +1309,6 @@ mod tests {
         assert!(net.stats.creqs_sent > 0);
         assert!(net.stats.grafting_sent > 0);
         assert!(net.stats.sidecars_sent > 0);
-        // Because sidecars are always queued before their parent Bundlphin,
-        // normal operation never needs to hold a parent waiting for a sidecar.
         assert_eq!(net.stats.parents_held_for_sidecar, 0);
 
         // 1. Verify every node strictly obeyed the 4-neighbor Guru Knowledge cap.
@@ -1262,21 +1321,24 @@ mod tests {
             );
         }
         let idx0 = net.addr_to_pos[&0];
-        let known_by_0: BTreeSet<NodeAddress> =
+        let known_by_0: BTreeSet<Address> =
             net.nodes[idx0].guru_knowledge.keys().copied().collect();
         assert_eq!(known_by_0, (59..=62).collect());
 
-        // 2. Verify forwarder chains formed organically via GraftingInfo packets.
-        let l0_slot0 = net.nodes[idx0].buckets[0][0].as_ref().unwrap();
-        assert_eq!(l0_slot0.representative, 15);
-        assert!(matches!(l0_slot0.forwarder, Some(59..=62)));
-
+        // 2. Verify Farthest-Guru tie-breaker stretched Node 0's Layer 0 forwarder to 59.
+        assert_eq!(
+            net.nodes[idx0].buckets[0][0],
+            Rep::Forwarder {
+                rep: 15,
+                forwarder: 62,
+                hops: 48,
+            }
+        );
 
         // 3. Verify Node 0's Join Bundlphin reached Node 3 (00* dead end)
-        //    and flooded across 00* so Node 1 knows Node 0 exists.
+        //    and flooded across 00* so Node 1 tracks Node 0.
         let idx1 = net.addr_to_pos[&1];
-        let n1_lmax_slot0 = net.nodes[idx1].buckets[L_MAX][0].as_ref().unwrap();
-        assert_eq!(n1_lmax_slot0.representative, 0);
+        assert_eq!(net.nodes[idx1].buckets[L_MAX][0].representative(), Some(0));
 
         // 4. Send an actual Data Bundlphin from Node 0 to Node 1 across the wire.
         net.send_data(0, 1, "hello from 0 to 1");
@@ -1290,7 +1352,7 @@ mod tests {
 
     #[test]
     fn test_cold_start_bucket_rreq_chain_crystallization() {
-        let mut net = LinearNetwork::new_line();
+        let mut net = LinearNetwork::new_1k_line();
 
         net.boot_node(0);
         net.drain_wire(10_000);
@@ -1302,18 +1364,22 @@ mod tests {
         assert!(net.stats.rreps_sent > 0);
 
         let idx0 = net.addr_to_pos[&0];
-        let l0_slot0 = net.nodes[idx0].buckets[0][0].as_ref().unwrap();
-        assert_eq!(l0_slot0.representative, 15);
-        assert!(matches!(l0_slot0.forwarder, Some(59..=62)));
+        assert_eq!(
+            net.nodes[idx0].buckets[0][0],
+            Rep::Forwarder {
+                rep: 15,
+                forwarder: 62,
+                hops: 48,
+            }
+        );
     }
 
     #[test]
     fn test_mandatory_sidecar_hold_before_rebroadcast() {
-        let mut net = LinearNetwork::new_line();
+        let mut net = LinearNetwork::new_1k_line();
         let creq_id = 9999;
         let rt_id = 10000;
 
-        // 1. Inject the ParentBundlphin (`Creq`) at Node 62 *before* its mandatory `RouteTaken` sidecar.
         net.wire_queue.push_back(Transmission {
             from: 0,
             to: 62,
@@ -1333,13 +1399,11 @@ mod tests {
         });
         net.drain_wire(10);
 
-        // Node 62 MUST hold the parent Bundlphin and NOT rebroadcast it yet.
         let idx62 = net.addr_to_pos[&62];
         assert_eq!(net.stats.parents_held_for_sidecar, 1);
         assert!(net.nodes[idx62].held_parents.contains_key(&creq_id));
         assert_eq!(net.stats.creqs_sent, 0);
 
-        // 2. Now deliver the mandatory `RouteTaken` sidecar for `creq_id`.
         net.wire_queue.push_back(Transmission {
             from: 0,
             to: 62,
@@ -1355,7 +1419,6 @@ mod tests {
         });
         net.drain_wire(2_000);
 
-        // Once the mandatory sidecar arrived, Node 62 released and rebroadcast the CREQ!
         assert!(!net.nodes[idx62].held_parents.contains_key(&creq_id));
         assert!(net.stats.creqs_sent > 0);
     }
