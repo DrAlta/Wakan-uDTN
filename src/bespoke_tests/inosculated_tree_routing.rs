@@ -177,6 +177,32 @@ pub enum Payload {
         dead_from: Address,
         dead_to: Address,
     },
+    /// Phase 1 (Upward Invalidation): strips broken edge `(dead_from, dead_to)` from
+    /// Guru Knowledge and invalidates dependent forwarders upward to the spanning bucket.
+    TypeIHeal {
+        dead_from: Address,
+        dead_to: Address,
+        affected_layer: usize,
+        affected_slot: usize,
+    },
+    /// Phase 2a (Search Mode): emitted when the spanning bucket has no immediate bypass,
+    /// searching nearby relays for an unbroken path into `(target_layer, target_slot)`.
+    TypeIIaHeal {
+        requester: Address,
+        dead_from: Address,
+        dead_to: Address,
+        target_layer: usize,
+        target_slot: usize,
+    },
+    /// Phase 2b (Resolution Mode): returned by a relay holding an intact detour into
+    /// `(target_layer, target_slot)`, installing the new Forwarder chain back to `requester`.
+    TypeIIbHeal {
+        requester: Address,
+        detour_rep: Address,
+        target_layer: usize,
+        target_slot: usize,
+        hops_from_relay: u8,
+    },
 }
 
 /// Parent Bundlphin frame transmitted *after* all of its sidecars.
@@ -235,6 +261,9 @@ pub struct SimStats {
     pub shortcuts_redirected: usize,
     pub rerrs_sent: usize,
     pub duplicate_deliveries_dropped: usize,
+    pub type1_heals_sent: usize,
+    pub type2a_heals_sent: usize,
+    pub type2b_heals_sent: usize,
 }
 
 #[derive(Debug)]
@@ -505,6 +534,73 @@ pub struct LinearNetwork {
 }
 
 impl LinearNetwork {
+    /// Severs the bidirectional physical link `(a, b)` and initiates two-phase
+    /// link failure healing (`Type I` upward invalidation -> `Type IIa` search -> `Type IIb` resolution).
+    pub fn break_link_and_heal(&mut self, a: Address, b: Address) -> usize {
+        let idx_a = self.addr_to_pos[&a];
+        let idx_b = self.addr_to_pos[&b];
+        self.nodes[idx_a].physical_links.retain(|&x| x != b);
+        self.nodes[idx_b].physical_links.retain(|&x| x != a);
+
+        // Purge `(a, b)` from `a`'s Guru Knowledge and find which bucket slot(s) broke.
+        let mut broken_slots = Vec::new();
+        for layer in 0..NUM_LAYERS {
+            for slot in 0..4 {
+                if let Some(nh) = self.nodes[idx_a].buckets[layer][slot].next_hop() {
+                    let uses_dead = self.nodes[idx_a]
+                        .guru_knowledge
+                        .get(&nh)
+                        .map(|p| {
+                            p.windows(2)
+                                .any(|w| (w[0] == a && w[1] == b) || (w[0] == b && w[1] == a))
+                        })
+                        .unwrap_or(nh == b);
+                    if uses_dead {
+                        self.nodes[idx_a].buckets[layer][slot] = Rep::Unanchored;
+                        broken_slots.push((layer, slot));
+                    }
+                }
+            }
+        }
+        self.nodes[idx_a].guru_knowledge.retain(|_, path| {
+            !path
+                .windows(2)
+                .any(|w| (w[0] == a && w[1] == b) || (w[0] == b && w[1] == a))
+        });
+
+        // Emit `Type I` upward along intact physical neighbors of `a`.
+        let links = self.nodes[idx_a].physical_links.clone();
+        for (affected_layer, affected_slot) in broken_slots {
+            for &nbr in &links {
+                let id = self.alloc_id();
+                let rt_id = self.alloc_id();
+                let header = BundlphinHeader {
+                    id,
+                    origin: a,
+                    destination: Some(nbr),
+                    payload: Payload::TypeIHeal {
+                        dead_from: a,
+                        dead_to: b,
+                        affected_layer,
+                        affected_slot,
+                    },
+                    requires_route_taken: true,
+                    requires_source_route: false,
+                    bounced_down_at: HashSet::new(),
+                };
+                let rt = RouteTakenSidecar {
+                    sidecar_id: rt_id,
+                    parent_bundlphin: id,
+                    route_taken: vec![a],
+                };
+                self.stats.type1_heals_sent += 1;
+                self.transmit_bundlphin(a, nbr, header, Some(rt), None, None, None);
+            }
+        }
+
+        self.drain_wire(100_000)
+    }
+
     pub fn debug_state(&self, a: Address, b: Address) -> String {
         let ia = self.addr_to_pos[&a];
         let ib = self.addr_to_pos[&b];
@@ -964,6 +1060,221 @@ impl LinearNetwork {
         }
 
         match pkt.header.payload.clone() {
+            Payload::TypeIHeal {
+                dead_from,
+                dead_to,
+                affected_layer,
+                affected_slot,
+            } => {
+                // 1. Strip any Guru Knowledge path using `(dead_from, dead_to)` and invalidate
+                //    dependent bucket entries at `rx_addr`.
+                let mut invalidated_here = false;
+                for layer in 0..NUM_LAYERS {
+                    for slot in 0..4 {
+                        if let Some(nh) = self.nodes[rx_idx].buckets[layer][slot].next_hop() {
+                            let uses_dead = self.nodes[rx_idx]
+                                .guru_knowledge
+                                .get(&nh)
+                                .map(|p| {
+                                    p.windows(2).any(|w| {
+                                        (w[0] == dead_from && w[1] == dead_to)
+                                            || (w[0] == dead_to && w[1] == dead_from)
+                                    })
+                                })
+                                .unwrap_or(nh == dead_to || nh == dead_from);
+                            if uses_dead {
+                                self.nodes[rx_idx].buckets[layer][slot] = Rep::Unanchored;
+                                invalidated_here = true;
+                            }
+                        }
+                    }
+                }
+                self.nodes[rx_idx].guru_knowledge.retain(|_, path| {
+                    !path.windows(2).any(|w| {
+                        (w[0] == dead_from && w[1] == dead_to)
+                            || (w[0] == dead_to && w[1] == dead_from)
+                    })
+                });
+
+                // 2. If `rx_addr` had a broken entry (or is the spanning parent of `dead_from`),
+                //    enter Phase 2a (`TypeIIaHeal` Search Mode) to find a detour around the break.
+                if invalidated_here
+                    || matches!(
+                        self.nodes[rx_idx].buckets[affected_layer][affected_slot],
+                        Rep::Unanchored
+                    )
+                {
+                    let rreq_id = self.alloc_id();
+                    let rt_id = self.alloc_id();
+                    self.nodes[rx_idx].seen_floods.insert(rreq_id);
+                    let links = self.nodes[rx_idx].physical_links.clone();
+                    for nbr in links {
+                        self.stats.type2a_heals_sent += 1;
+                        let header = BundlphinHeader {
+                            id: rreq_id,
+                            origin: rx_addr,
+                            destination: None,
+                            payload: Payload::TypeIIaHeal {
+                                requester: rx_addr,
+                                dead_from,
+                                dead_to,
+                                target_layer: affected_layer,
+                                target_slot: affected_slot,
+                            },
+                            requires_route_taken: true,
+                            requires_source_route: false,
+                            bounced_down_at: HashSet::new(),
+                        };
+                        let rt = RouteTakenSidecar {
+                            sidecar_id: rt_id,
+                            parent_bundlphin: rreq_id,
+                            route_taken: vec![rx_addr],
+                        };
+                        self.transmit_bundlphin(rx_addr, nbr, header, Some(rt), None, None, None);
+                    }
+                }
+            }
+
+            Payload::TypeIIaHeal {
+                requester,
+                dead_from,
+                dead_to,
+                target_layer,
+                target_slot,
+            } => {
+                if !self.nodes[rx_idx].seen_floods.insert(pkt.header.id) {
+                    return;
+                }
+                let rt = pkt
+                    .route_taken
+                    .as_ref()
+                    .expect("Mandatory RouteTaken missing");
+
+                // Check if `rx_addr` holds an intact, loop-free route for `(target_layer, target_slot)`
+                // that does not pass through `(dead_from, dead_to)` or `requester`.
+                let candidate_rep = self.nodes[rx_idx].buckets[target_layer][target_slot];
+                let valid_detour = match candidate_rep {
+                    Rep::Unanchored => None,
+                    Rep::Rep(r)
+                        if r != requester
+                            && r != dead_from
+                            && r != dead_to
+                            && self.nodes[rx_idx].guru_knowledge.contains_key(&r) =>
+                    {
+                        let hops = (self.nodes[rx_idx].guru_knowledge[&r].len() - 1) as u8;
+                        Some((r, hops))
+                    }
+                    Rep::Forwarder {
+                        rep,
+                        forwarder,
+                        hops,
+                    } if rep != requester
+                        && forwarder != requester
+                        && forwarder != dead_from
+                        && forwarder != dead_to
+                        && self.nodes[rx_idx].guru_knowledge.contains_key(&forwarder) =>
+                    {
+                        Some((rep, hops))
+                    }
+                    _ => None,
+                };
+
+                if let Some((detour_rep, hops_from_relay)) = valid_detour {
+                    // Phase 2b (`TypeIIbHeal` Resolution Mode): send detour back down reversed `RouteTaken`.
+                    let mut rev_route = rt.route_taken.clone();
+                    rev_route.reverse();
+                    let rep_id = self.alloc_id();
+                    let rt_id = self.alloc_id();
+                    let sr_id = self.alloc_id();
+                    let mut reply = ReassembledBundlphin {
+                        header: BundlphinHeader {
+                            id: rep_id,
+                            origin: rx_addr,
+                            destination: Some(requester),
+                            payload: Payload::TypeIIbHeal {
+                                requester,
+                                detour_rep,
+                                target_layer,
+                                target_slot,
+                                hops_from_relay,
+                            },
+                            requires_route_taken: true,
+                            requires_source_route: true,
+                            bounced_down_at: HashSet::new(),
+                        },
+                        route_taken: Some(RouteTakenSidecar {
+                            sidecar_id: rt_id,
+                            parent_bundlphin: rep_id,
+                            route_taken: vec![rx_addr],
+                        }),
+                        source_route: Some(SourceRouteSidecar {
+                            sidecar_id: sr_id,
+                            parent_bundlphin: rep_id,
+                            route: rev_route,
+                        }),
+                        fyi: None,
+                        shortcut: None,
+                    };
+                    self.stats.type2b_heals_sent += 1;
+                    self.transmit_next_source_hop(rx_addr, &mut reply);
+                } else if rt.route_taken.len() <= 6 {
+                    // Bounded local search horizon (<= 6 hops) so Search Mode never floods the whole network.
+                    let links = self.nodes[rx_idx].physical_links.clone();
+                    for nbr in links {
+                        if nbr != from_addr {
+                            self.stats.type2a_heals_sent += 1;
+                            self.transmit_bundlphin(
+                                rx_addr,
+                                nbr,
+                                pkt.header.clone(),
+                                pkt.route_taken.clone(),
+                                None,
+                                None,
+                                None,
+                            );
+                        }
+                    }
+                }
+            }
+
+            Payload::TypeIIbHeal {
+                requester,
+                detour_rep,
+                target_layer,
+                target_slot,
+                hops_from_relay,
+            } => {
+                // Every relay along the Resolution Mode path installs the detour Forwarder!
+                let full_taken = &pkt.route_taken.as_ref().unwrap().route_taken;
+                if let Some(my_pos) = full_taken.iter().position(|&x| x == rx_addr) {
+                    if let Some(&best_fwd) = full_taken[..my_pos]
+                        .iter()
+                        .find(|&&cand| self.nodes[rx_idx].guru_knowledge.contains_key(&cand))
+                    {
+                        let hops_to_fwd =
+                            (self.nodes[rx_idx].guru_knowledge[&best_fwd].len() - 1) as u8;
+                        let fwd_pos = full_taken.iter().position(|&x| x == best_fwd).unwrap() as u8;
+                        let total_hops = hops_to_fwd + fwd_pos + hops_from_relay;
+
+                        self.nodes[rx_idx].buckets[target_layer][target_slot] =
+                            if self.nodes[rx_idx].guru_knowledge.contains_key(&detour_rep) {
+                                Rep::Rep(detour_rep)
+                            } else {
+                                Rep::Forwarder {
+                                    rep: detour_rep,
+                                    forwarder: best_fwd,
+                                    hops: total_hops,
+                                }
+                            };
+                    }
+                }
+
+                if self.advance_source_route_if_in_flight(rx_addr, &mut pkt) {
+                    return;
+                }
+                let _ = requester;
+            }
+
             Payload::Data { .. } => {
                 self.stats.data_hops += 1;
                 if self.advance_source_route_if_in_flight(rx_addr, &mut pkt) {
@@ -2314,5 +2625,52 @@ mod tests {
         );
         // Meanwhile, the braided original SourceRoute `[0, 62, 61, 60, 59]` still delivered!
         assert_eq!(net.nodes[idx1].inbox.len(), 1);
+    }
+    #[test]
+    fn test_two_phase_link_failure_healing_type1_type2a_type2b() {
+        let mut net = LinearNetwork::new_1k_line();
+        net.run_actual_bootstrap();
+
+        // Add a parallel detour link `15 <-> 12` (bypassing `14` and `13`),
+        // then sever the primary physical link `14 -/- 13`.
+        let idx15 = net.addr_to_pos[&15];
+        let idx12 = net.addr_to_pos[&12];
+        net.nodes[idx15].physical_links.push(12);
+        net.nodes[idx12].physical_links.push(15);
+        net.nodes[idx15].guru_knowledge.insert(12, vec![15, 12]);
+        net.nodes[idx12].guru_knowledge.insert(15, vec![12, 15]);
+
+        let heal_events = net.break_link_and_heal(14, 13);
+        assert!(heal_events > 0);
+        assert!(
+            net.stats.type1_heals_sent > 0,
+            "Expected Phase 1 (Type I) upward invalidation"
+        );
+        assert!(
+            net.stats.type2a_heals_sent > 0,
+            "Expected Phase 2a (Type IIa) Search Mode"
+        );
+        assert!(
+            net.stats.type2b_heals_sent > 0,
+            "Expected Phase 2b (Type IIb) Resolution Mode"
+        );
+
+        // Verify Data from 0 to 1 routes cleanly across the healed `15 -> 12` detour
+        // without touching the broken `14 -/- 13` link!
+        let idx1 = net.addr_to_pos[&1];
+        net.send_data(0, 1, "post-heal packet");
+        assert_eq!(net.nodes[idx1].inbox.len(), 1);
+        let taken = &net.nodes[idx1].inbox[0]
+            .route_taken
+            .as_ref()
+            .unwrap()
+            .route_taken;
+        assert!(
+            !taken
+                .windows(2)
+                .any(|w| (w[0] == 14 && w[1] == 13) || (w[0] == 13 && w[1] == 14)),
+            "Packet traversed severed link 14-13: {:?}",
+            taken
+        );
     }
 }
