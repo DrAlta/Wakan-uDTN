@@ -1,1 +1,1 @@
-mod coldboot_linear;
+mod coldboot;
