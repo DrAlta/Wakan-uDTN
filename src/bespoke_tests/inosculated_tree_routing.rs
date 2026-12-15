@@ -203,6 +203,23 @@ pub enum Payload {
         target_slot: usize,
         hops_from_relay: u8,
     },
+    /// Egress Route Repair (Step 1): 1-hop poll asking neighbors if they can reach `missing_next_hop`.
+    EgressRepairPoll {
+        requester: Address,
+        missing_next_hop: Address,
+    },
+    /// Egress Route Repair (Step 2): affirmative reply from a 1-hop neighbor `detour_relay`.
+    EgressRepairAck {
+        requester: Address,
+        detour_relay: Address,
+        missing_next_hop: Address,
+    },
+    /// Egress Route Repair (Step 3): sent by destination back to `repair_node` to commit the detour.
+    EgressPathUpdate {
+        repair_node: Address,
+        detour_relay: Address,
+        missing_next_hop: Address,
+    },
 }
 
 /// Parent Bundlphin frame transmitted *after* all of its sidecars.
@@ -216,6 +233,7 @@ pub struct BundlphinHeader {
     pub requires_source_route: bool,
     /// Tracks `(node, layer)` pairs that already bounced down to prevent loops.
     pub bounced_down_at: HashSet<(Address, usize)>,
+    pub repaired_egress: bool,
 }
 
 /// Reassembled Bundlphin once all mandatory sidecars have arrived at the receiving node.
@@ -264,6 +282,9 @@ pub struct SimStats {
     pub type1_heals_sent: usize,
     pub type2a_heals_sent: usize,
     pub type2b_heals_sent: usize,
+    pub egress_repairs_initiated: usize,
+    pub egress_repairs_succeeded: usize,
+    pub egress_path_updates_sent: usize,
 }
 
 #[derive(Debug)]
@@ -296,6 +317,7 @@ pub struct Node {
     pub paused_bundlphins: Vec<ReassembledBundlphin>,
     pub pending_shortcut: BTreeMap<BundlphinId, ShortCutSidecar>,
     pub delivered_bundlphins: HashSet<BundlphinId>,
+    pub pending_egress_repairs: BTreeMap<Address, Vec<ReassembledBundlphin>>,
 }
 
 impl Node {
@@ -319,6 +341,7 @@ impl Node {
             paused_bundlphins: Vec::new(),
             pending_shortcut: BTreeMap::new(),
             delivered_bundlphins: HashSet::new(),
+            pending_egress_repairs: BTreeMap::new(),
         }
     }
 
@@ -419,6 +442,10 @@ impl Node {
         if target == self.addr {
             return None;
         }
+        if !self.physical_links.contains(&path[1]) {
+            return None;
+        }
+
         let new_hops = path.len() - 1;
 
         let mut evicted: Option<Address> = None;
@@ -534,6 +561,32 @@ pub struct LinearNetwork {
 }
 
 impl LinearNetwork {
+    fn build_reverse_route(&self, taken: &[Address]) -> Vec<Address> {
+        if taken.is_empty() {
+            return Vec::new();
+        }
+        let mut rev = vec![*taken.last().unwrap()];
+        for pair in taken.windows(2).rev() {
+            let prev = pair[0];
+            let curr = pair[1];
+            let curr_idx = self.addr_to_pos[&curr];
+            if let Some(path) = self.nodes[curr_idx].guru_knowledge.get(&prev) {
+                for &hop in &path[1..] {
+                    if let Some(existing_pos) = rev.iter().position(|&x| x == hop) {
+                        rev.truncate(existing_pos + 1);
+                    } else {
+                        rev.push(hop);
+                    }
+                }
+            } else if let Some(existing_pos) = rev.iter().position(|&x| x == prev) {
+                rev.truncate(existing_pos + 1);
+            } else {
+                rev.push(prev);
+            }
+        }
+        rev
+    }
+
     /// Severs the bidirectional physical link `(a, b)` and initiates two-phase
     /// link failure healing (`Type I` upward invalidation -> `Type IIa` search -> `Type IIb` resolution).
     pub fn break_link_and_heal(&mut self, a: Address, b: Address) -> usize {
@@ -575,6 +628,7 @@ impl LinearNetwork {
                 let id = self.alloc_id();
                 let rt_id = self.alloc_id();
                 let header = BundlphinHeader {
+                    repaired_egress: false,
                     id,
                     origin: a,
                     destination: Some(nbr),
@@ -619,6 +673,7 @@ impl LinearNetwork {
         let links = self.nodes[idx].physical_links.clone();
         for nbr in links {
             let header = BundlphinHeader {
+                repaired_egress: false,
                 id: flood_id,
                 origin,
                 destination: None,
@@ -690,6 +745,7 @@ impl LinearNetwork {
         let mut pkt = ReassembledBundlphin {
             fyi: None,
             header: BundlphinHeader {
+                repaired_egress: false,
                 id: join_id,
                 origin: joining_addr,
                 destination: None,
@@ -917,6 +973,7 @@ impl LinearNetwork {
         for nbr in links {
             self.stats.beacons_sent += 1;
             let header = BundlphinHeader {
+                repaired_egress: false,
                 id,
                 origin: addr,
                 destination: Some(nbr),
@@ -936,10 +993,10 @@ impl LinearNetwork {
         let phase1_events = self.drain_wire(200_000);
 
         self.boot_node(0);
-        let phase2_events = self.drain_wire(50_000);
+        let phase2_events = self.drain_wire(200_000);
 
         self.emit_join_from_0();
-        let phase3_events = self.drain_wire(50_000);
+        let phase3_events = self.drain_wire(200_000);
 
         phase1_events + phase2_events + phase3_events
     }
@@ -955,6 +1012,7 @@ impl LinearNetwork {
             shortcut: None,
             fyi: None,
             header: BundlphinHeader {
+                repaired_egress: false,
                 id,
                 origin,
                 destination: Some(destination),
@@ -1111,6 +1169,7 @@ impl LinearNetwork {
                     for nbr in links {
                         self.stats.type2a_heals_sent += 1;
                         let header = BundlphinHeader {
+                            repaired_egress: false,
                             id: rreq_id,
                             origin: rx_addr,
                             destination: None,
@@ -1188,6 +1247,7 @@ impl LinearNetwork {
                     let sr_id = self.alloc_id();
                     let mut reply = ReassembledBundlphin {
                         header: BundlphinHeader {
+                            repaired_egress: false,
                             id: rep_id,
                             origin: rx_addr,
                             destination: Some(requester),
@@ -1274,6 +1334,90 @@ impl LinearNetwork {
                 }
                 let _ = requester;
             }
+            Payload::EgressRepairPoll {
+                requester,
+                missing_next_hop,
+            } => {
+                if self.nodes[rx_idx]
+                    .physical_links
+                    .contains(&missing_next_hop)
+                {
+                    let ack_id = self.alloc_id();
+                    let rt_id = self.alloc_id();
+                    let sr_id = self.alloc_id();
+                    let rev_route = self.build_reverse_route(&[requester, rx_addr]);
+                    let mut ack = ReassembledBundlphin {
+                        header: BundlphinHeader {
+                            id: ack_id,
+                            origin: rx_addr,
+                            destination: Some(requester),
+                            payload: Payload::EgressRepairAck {
+                                requester,
+                                detour_relay: rx_addr,
+                                missing_next_hop,
+                            },
+                            requires_route_taken: true,
+                            requires_source_route: true,
+                            bounced_down_at: HashSet::new(),
+                            repaired_egress: false,
+                        },
+                        route_taken: Some(RouteTakenSidecar {
+                            sidecar_id: rt_id,
+                            parent_bundlphin: ack_id,
+                            route_taken: vec![rx_addr],
+                        }),
+                        source_route: Some(SourceRouteSidecar {
+                            sidecar_id: sr_id,
+                            parent_bundlphin: ack_id,
+                            route: rev_route,
+                        }),
+                        fyi: None,
+                        shortcut: None,
+                    };
+                    self.transmit_next_source_hop(rx_addr, &mut ack);
+                }
+            }
+
+            Payload::EgressRepairAck {
+                requester,
+                detour_relay,
+                missing_next_hop,
+            } => {
+                if self.advance_source_route_if_in_flight(rx_addr, &mut pkt) {
+                    return;
+                }
+                if rx_addr == requester {
+                    if let Some(waiting) = self.nodes[rx_idx]
+                        .pending_egress_repairs
+                        .remove(&missing_next_hop)
+                    {
+                        self.stats.egress_repairs_succeeded += 1;
+                        for mut held in waiting {
+                            if let Some(ref mut sr) = held.source_route {
+                                sr.route = vec![rx_addr, detour_relay, missing_next_hop];
+                            }
+                            held.header.repaired_egress = true;
+                            self.transmit_next_source_hop(rx_addr, &mut held);
+                        }
+                    }
+                }
+            }
+
+            Payload::EgressPathUpdate {
+                repair_node,
+                detour_relay,
+                missing_next_hop,
+            } => {
+                if rx_addr == repair_node {
+                    self.nodes[rx_idx].guru_knowledge.insert(
+                        missing_next_hop,
+                        vec![repair_node, detour_relay, missing_next_hop],
+                    );
+                }
+                if self.advance_source_route_if_in_flight(rx_addr, &mut pkt) {
+                    return;
+                }
+            }
 
             Payload::Data { .. } => {
                 self.stats.data_hops += 1;
@@ -1289,6 +1433,47 @@ impl LinearNetwork {
                         self.stats.duplicate_deliveries_dropped += 1;
                         return;
                     }
+                    if pkt.header.repaired_egress {
+                        let taken = &pkt.route_taken.as_ref().unwrap().route_taken;
+                        if taken.len() >= 3 {
+                            let repair_node = taken[taken.len() - 3];
+                            let detour_relay = taken[taken.len() - 2];
+                            let rev_route = vec![rx_addr, detour_relay, repair_node];
+                            let upd_id = self.alloc_id();
+                            let rt_id = self.alloc_id();
+                            let sr_id = self.alloc_id();
+                            let mut upd = ReassembledBundlphin {
+                                header: BundlphinHeader {
+                                    id: upd_id,
+                                    origin: rx_addr,
+                                    destination: Some(repair_node),
+                                    payload: Payload::EgressPathUpdate {
+                                        repair_node,
+                                        detour_relay,
+                                        missing_next_hop: rx_addr,
+                                    },
+                                    requires_route_taken: true,
+                                    requires_source_route: true,
+                                    bounced_down_at: HashSet::new(),
+                                    repaired_egress: false,
+                                },
+                                route_taken: Some(RouteTakenSidecar {
+                                    sidecar_id: rt_id,
+                                    parent_bundlphin: upd_id,
+                                    route_taken: vec![rx_addr],
+                                }),
+                                source_route: Some(SourceRouteSidecar {
+                                    sidecar_id: sr_id,
+                                    parent_bundlphin: upd_id,
+                                    route: rev_route,
+                                }),
+                                fyi: None,
+                                shortcut: None,
+                            };
+                            self.stats.egress_path_updates_sent += 1;
+                            self.transmit_next_source_hop(rx_addr, &mut upd);
+                        }
+                    }
                     if let Some(fyi) = pkt.fyi.clone() {
                         let pupil = pkt.header.origin;
                         let target_layer = deepest_shared_layer(pupil, fyi.query_address);
@@ -1297,8 +1482,8 @@ impl LinearNetwork {
                             .representative()
                             .unwrap_or(rx_addr);
 
-                        let mut rev_route = pkt.route_taken.as_ref().unwrap().route_taken.clone();
-                        rev_route.reverse();
+                        let rev_route = self
+                            .build_reverse_route(&pkt.route_taken.as_ref().unwrap().route_taken);
 
                         let grreq_id = self.alloc_id();
                         let rt_id = self.alloc_id();
@@ -1306,6 +1491,7 @@ impl LinearNetwork {
                         let mut grreq = ReassembledBundlphin {
                             shortcut: None,
                             header: BundlphinHeader {
+                                repaired_egress: false,
                                 id: grreq_id,
                                 origin: rx_addr,
                                 destination: Some(pupil),
@@ -1458,6 +1644,7 @@ impl LinearNetwork {
                     for nbr in links {
                         self.stats.creqs_sent += 1;
                         let header = BundlphinHeader {
+                            repaired_egress: false,
                             id: creq_id,
                             origin: rx_addr,
                             destination: Some(from_addr),
@@ -1495,8 +1682,29 @@ impl LinearNetwork {
                 let hops_taken = rt.route_taken.len() - 1;
 
                 if rx_addr == target {
-                    let mut rev_route = rt.route_taken.clone();
-                    rev_route.reverse();
+                    let has_direct_to_origin = self.nodes[rx_idx].physical_links.contains(&origin);
+                    if has_direct_to_origin
+                        && !rt
+                            .route_taken
+                            .windows(2)
+                            .any(|w| w[0] == origin && w[1] == target)
+                    {
+                        self.stats.creqs_sent += 1;
+                        self.transmit_bundlphin(
+                            rx_addr,
+                            origin,
+                            pkt.header.clone(),
+                            pkt.route_taken.clone(),
+                            None,
+                            None,
+                            None,
+                        );
+                    }
+                    let rev_route = if has_direct_to_origin {
+                        vec![rx_addr, origin]
+                    } else {
+                        self.build_reverse_route(&rt.route_taken)
+                    };
                     let reply_id = self.alloc_id();
                     let rt_id = self.alloc_id();
                     let sr_id = self.alloc_id();
@@ -1508,6 +1716,7 @@ impl LinearNetwork {
                         fyi: None,
                         shortcut: None,
                         header: BundlphinHeader {
+                            repaired_egress: false,
                             id: reply_id,
                             origin: rx_addr,
                             destination: Some(origin),
@@ -1659,8 +1868,7 @@ impl LinearNetwork {
                     && layer_digit(rx_addr, target_layer) == target_slot;
 
                 if matches_bucket {
-                    let mut rev_route = rt.route_taken.clone();
-                    rev_route.reverse();
+                    let rev_route = self.build_reverse_route(&rt.route_taken);
                     let rep_id = self.alloc_id();
                     let rt_id = self.alloc_id();
                     let sr_id = self.alloc_id();
@@ -1668,6 +1876,7 @@ impl LinearNetwork {
                         shortcut: None,
                         fyi: None,
                         header: BundlphinHeader {
+                            repaired_egress: false,
                             id: rep_id,
                             origin: rx_addr,
                             destination: Some(origin),
@@ -1925,6 +2134,7 @@ impl LinearNetwork {
             shortcut: None,
 
             header: BundlphinHeader {
+                repaired_egress: false,
                 id,
                 origin: from,
                 destination: Some(to),
@@ -2065,6 +2275,41 @@ impl LinearNetwork {
         if !self.nodes[curr_idx].physical_links.contains(&next_hop) {
             if pkt.shortcut.is_some() {
                 self.emit_rerr(curr, next_hop, pkt);
+                return;
+            }
+            if !matches!(pkt.header.payload, Payload::Data { .. }) {
+                return;
+            }
+            // Egress Route Repair: buffer Data packet and poll intact 1-hop neighbors for `next_hop`.
+            let already_polling = self.nodes[curr_idx]
+                .pending_egress_repairs
+                .contains_key(&next_hop);
+            self.nodes[curr_idx]
+                .pending_egress_repairs
+                .entry(next_hop)
+                .or_default()
+                .push(pkt.clone());
+
+            if !already_polling {
+                self.stats.egress_repairs_initiated += 1;
+                let links = self.nodes[curr_idx].physical_links.clone();
+                for nbr in links {
+                    let poll_id = self.alloc_id();
+                    let header = BundlphinHeader {
+                        id: poll_id,
+                        origin: curr,
+                        destination: Some(nbr),
+                        payload: Payload::EgressRepairPoll {
+                            requester: curr,
+                            missing_next_hop: next_hop,
+                        },
+                        requires_route_taken: false,
+                        requires_source_route: false,
+                        bounced_down_at: HashSet::new(),
+                        repaired_egress: false,
+                    };
+                    self.transmit_bundlphin(curr, nbr, header, None, None, None, None);
+                }
             }
             return;
         }
@@ -2094,14 +2339,14 @@ impl LinearNetwork {
         if rt.route_taken.len() < 2 {
             return;
         }
-        let mut rev_route = rt.route_taken.clone();
-        rev_route.reverse();
+        let rev_route = self.build_reverse_route(&rt.route_taken);
 
         let rerr_id = self.alloc_id();
         let rt_id = self.alloc_id();
         let sr_id = self.alloc_id();
         let mut rerr_pkt = ReassembledBundlphin {
             header: BundlphinHeader {
+                repaired_egress: false,
                 id: rerr_id,
                 origin: dead_from,
                 destination: rev_route.last().copied(),
@@ -2136,6 +2381,7 @@ impl LinearNetwork {
             shortcut: None,
             fyi: None,
             header: BundlphinHeader {
+                repaired_egress: false,
                 id: join_id,
                 origin: joining_addr,
                 destination: Some(anchor_rep),
@@ -2275,6 +2521,7 @@ impl LinearNetwork {
             for nbr in links {
                 self.stats.rreqs_sent += 1;
                 let header = BundlphinHeader {
+                    repaired_egress: false,
                     id: rreq_id,
                     origin: curr,
                     destination: None,
@@ -2449,6 +2696,7 @@ mod tests {
             from: 0,
             to: 62,
             frame: WireFrame::ParentBundlphin(BundlphinHeader {
+                repaired_egress: false,
                 id: creq_id,
                 origin: 0,
                 destination: Some(60),
@@ -2672,5 +2920,69 @@ mod tests {
             "Packet traversed severed link 14-13: {:?}",
             taken
         );
+    }
+    #[test]
+    fn test_egress_route_repair_missed_ack_local_detour() {
+        let mut net = LinearNetwork::new_1k_line();
+        net.run_actual_bootstrap();
+
+        // Give Node 3 a detour link to 1, then sever the final egress link `2 -/- 1`.
+        // Node 2 still thinks `1` is 1 hop away (`[2, 1]`), so it triggers Egress Route Repair
+        // by polling neighbor `3`, splicing `[2, 3, 1]`, and receiving `EgressPathUpdate` from `1`.
+        let idx3 = net.addr_to_pos[&3];
+        let idx2 = net.addr_to_pos[&2];
+        let idx1 = net.addr_to_pos[&1];
+
+        net.nodes[idx3].physical_links.push(1);
+        net.nodes[idx1].physical_links.push(3);
+        net.nodes[idx2].physical_links.retain(|&x| x != 1);
+        net.nodes[idx1].physical_links.retain(|&x| x != 2);
+
+        net.send_data(0, 1, "egress repair packet");
+
+        assert_eq!(
+            net.stats.egress_repairs_initiated,
+            1,
+            "{}",
+            net.debug_state(2, 1)
+        );
+        assert_eq!(net.stats.egress_repairs_succeeded, 1);
+        assert!(net.stats.egress_path_updates_sent > 0);
+        assert_eq!(net.nodes[idx1].inbox.len(), 1);
+        assert_eq!(
+            net.nodes[idx2].guru_knowledge.get(&1),
+            Some(&vec![2, 3, 1]),
+            "Expected destination 1's path update to repair Node 2's Guru Knowledge"
+        );
+    }
+
+    #[test]
+    fn test_unidirectional_asymmetric_link_cycle_convergence() {
+        let mut net = LinearNetwork::new_1k_line();
+
+        // Make the `0 <-> 62` link strictly unidirectional (`0 -> 62` only; `62` cannot reach `0` directly),
+        // and add a 2-hop return cycle `62 -> 61 -> 0` so `62` must discover its `IN-neighbor` `0`
+        // via asymmetric CREQ cycle traversal (`62 -> 61 -> 0 -> 62`).
+        let idx62 = net.addr_to_pos[&62];
+        let idx61 = net.addr_to_pos[&61];
+        net.nodes[idx62].physical_links.retain(|&x| x != 0);
+        net.nodes[idx61].physical_links.push(0);
+
+        net.run_actual_bootstrap();
+
+        // Verify `62` learned the asymmetric 2-hop return path `[62, 61, 0]` to `IN-neighbor` `0`,
+        // never an invalid direct `[62, 0]` link!
+        assert_eq!(
+            net.nodes[idx62].guru_knowledge.get(&0),
+            Some(&vec![62, 61, 0]),
+            "Expected 62 to cache asymmetric return cycle `[62, 61, 0]` for IN-neighbor 0"
+        );
+
+        // Verify end-to-end Data (`0 -> 1`) and reverse `GRREQ` (`1 -> 0`) both succeed across
+        // the asymmetric link!
+        let idx1 = net.addr_to_pos[&1];
+        net.send_data(0, 1, "asymmetric link data");
+        assert_eq!(net.nodes[idx1].inbox.len(), 1);
+        assert!(net.stats.grreqs_sent > 0);
     }
 }
