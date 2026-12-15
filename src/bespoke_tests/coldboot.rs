@@ -40,6 +40,14 @@ pub fn deepest_shared_layer(a: Address, b: Address) -> usize {
 }
 
 #[derive(Debug, Clone)]
+pub struct ShortCutSidecar {
+    pub sidecar_id: BundlphinId,
+    pub parent_bundlphin: BundlphinId,
+    /// Spliced shorter Undernet path from the branching relay to the destination/merge point.
+    pub route: Vec<Address>,
+}
+
+#[derive(Debug, Clone)]
 pub struct FyiSidecar {
     pub sidecar_id: BundlphinId,
     pub parent_bundlphin: BundlphinId,
@@ -100,6 +108,7 @@ pub enum SidecarPayload {
     RouteTaken(RouteTakenSidecar),
     SourceRoute(SourceRouteSidecar),
     Fyi(FyiSidecar),
+    ShortCut(ShortCutSidecar),
 }
 
 #[derive(Debug, Clone)]
@@ -162,6 +171,12 @@ pub enum Payload {
         rep: Address,
         rep_hops_from_query: u8,
     },
+    /// Route Error (RERR): emitted when a ShortCut link fails, pruning `dead_edge`
+    /// from Guru Knowledge along the reversed `RouteTaken` path.
+    Rerr {
+        dead_from: Address,
+        dead_to: Address,
+    },
 }
 
 /// Parent Bundlphin frame transmitted *after* all of its sidecars.
@@ -184,6 +199,7 @@ pub struct ReassembledBundlphin {
     pub route_taken: Option<RouteTakenSidecar>,
     pub source_route: Option<SourceRouteSidecar>,
     pub fyi: Option<FyiSidecar>,
+    pub shortcut: Option<ShortCutSidecar>,
 }
 
 /// Explicit wire framing enforcing sidecar transmission prior to the parent Bundlphin.
@@ -215,6 +231,10 @@ pub struct SimStats {
     pub data_hops: usize,
     pub fyi_sent: usize,
     pub grreqs_sent: usize,
+    pub shortcuts_created: usize,
+    pub shortcuts_redirected: usize,
+    pub rerrs_sent: usize,
+    pub duplicate_deliveries_dropped: usize,
 }
 
 #[derive(Debug)]
@@ -245,6 +265,8 @@ pub struct Node {
     /// Received data Bundlphins.
     pub inbox: Vec<ReassembledBundlphin>,
     pub paused_bundlphins: Vec<ReassembledBundlphin>,
+    pub pending_shortcut: BTreeMap<BundlphinId, ShortCutSidecar>,
+    pub delivered_bundlphins: HashSet<BundlphinId>,
 }
 
 impl Node {
@@ -266,6 +288,8 @@ impl Node {
             held_parents: BTreeMap::new(),
             inbox: Vec::new(),
             paused_bundlphins: Vec::new(),
+            pending_shortcut: BTreeMap::new(),
+            delivered_bundlphins: HashSet::new(),
         }
     }
 
@@ -460,11 +484,13 @@ impl Node {
         let route_taken = self.pending_route_taken.remove(&header.id);
         let source_route = self.pending_source_route.remove(&header.id);
         let fyi = self.pending_fyi.remove(&header.id);
+        let shortcut = self.pending_shortcut.remove(&header.id);
         ReassembledBundlphin {
             header,
             route_taken,
             source_route,
             fyi,
+            shortcut,
         }
     }
 }
@@ -514,7 +540,7 @@ impl LinearNetwork {
                 parent_bundlphin: flood_id,
                 route_taken: vec![origin],
             };
-            self.transmit_bundlphin(origin, nbr, header, Some(rt), None, None);
+            self.transmit_bundlphin(origin, nbr, header, Some(rt), None, None, None);
         }
     }
 
@@ -586,6 +612,7 @@ impl LinearNetwork {
                 route_taken: vec![joining_addr],
             }),
             source_route: None,
+            shortcut: None,
         };
         self.stats.joins_sent += 1;
         self.forward_routed_bundlphin(joining_addr, &mut pkt);
@@ -724,6 +751,7 @@ impl LinearNetwork {
         route_taken: Option<RouteTakenSidecar>,
         source_route: Option<SourceRouteSidecar>,
         fyi: Option<FyiSidecar>,
+        shortcut: Option<ShortCutSidecar>,
     ) {
         if let Some(rt) = route_taken {
             self.stats.sidecars_sent += 1;
@@ -764,6 +792,19 @@ impl LinearNetwork {
             });
         }
 
+        if let Some(sc) = shortcut {
+            self.stats.sidecars_sent += 1;
+            self.wire_queue.push_back(Transmission {
+                from,
+                to,
+                frame: WireFrame::Sidecar(SidecarPacket {
+                    sidecar_id: sc.sidecar_id,
+                    parent_bundlphin: header.id,
+                    payload: SidecarPayload::ShortCut(sc),
+                }),
+            });
+        }
+
         self.stats.parents_sent += 1;
         self.wire_queue.push_back(Transmission {
             from,
@@ -788,7 +829,7 @@ impl LinearNetwork {
                 requires_source_route: false,
                 bounced_down_at: HashSet::new(),
             };
-            self.transmit_bundlphin(addr, nbr, header, None, None, None);
+            self.transmit_bundlphin(addr, nbr, header, None, None, None, None);
         }
     }
 
@@ -815,6 +856,7 @@ impl LinearNetwork {
         let id = self.alloc_id();
         let rt_id = self.alloc_id();
         let mut pkt = ReassembledBundlphin {
+            shortcut: None,
             fyi: None,
             header: BundlphinHeader {
                 id,
@@ -845,6 +887,12 @@ impl LinearNetwork {
         match tx.frame {
             WireFrame::Sidecar(sc) => {
                 match sc.payload {
+                    SidecarPayload::ShortCut(sc) => {
+                        self.nodes[rx_idx]
+                            .pending_shortcut
+                            .insert(sc.parent_bundlphin, sc);
+                    }
+
                     SidecarPayload::Fyi(fyi) => {
                         self.nodes[rx_idx]
                             .pending_fyi
@@ -923,6 +971,13 @@ impl LinearNetwork {
                 }
 
                 if pkt.header.destination == Some(rx_addr) {
+                    if !self.nodes[rx_idx]
+                        .delivered_bundlphins
+                        .insert(pkt.header.id)
+                    {
+                        self.stats.duplicate_deliveries_dropped += 1;
+                        return;
+                    }
                     if let Some(fyi) = pkt.fyi.clone() {
                         let pupil = pkt.header.origin;
                         let target_layer = deepest_shared_layer(pupil, fyi.query_address);
@@ -938,6 +993,7 @@ impl LinearNetwork {
                         let rt_id = self.alloc_id();
                         let sr_id = self.alloc_id();
                         let mut grreq = ReassembledBundlphin {
+                            shortcut: None,
                             header: BundlphinHeader {
                                 id: grreq_id,
                                 origin: rx_addr,
@@ -1004,6 +1060,18 @@ impl LinearNetwork {
                     }
 
                     self.forward_routed_bundlphin(rx_addr, &mut pkt);
+                }
+            }
+            Payload::Rerr { dead_from, dead_to } => {
+                // Purge any Guru Knowledge path traversing the broken edge `(dead_from, dead_to)`.
+                self.nodes[rx_idx].guru_knowledge.retain(|_, path| {
+                    !path.windows(2).any(|w| {
+                        (w[0] == dead_from && w[1] == dead_to)
+                            || (w[0] == dead_to && w[1] == dead_from)
+                    })
+                });
+                if self.advance_source_route_if_in_flight(rx_addr, &mut pkt) {
+                    return;
                 }
             }
 
@@ -1096,7 +1164,7 @@ impl LinearNetwork {
                             parent_bundlphin: creq_id,
                             route_taken: vec![rx_addr],
                         };
-                        self.transmit_bundlphin(rx_addr, nbr, header, Some(rt), None, None);
+                        self.transmit_bundlphin(rx_addr, nbr, header, Some(rt), None, None, None);
                     }
                 }
             }
@@ -1127,6 +1195,7 @@ impl LinearNetwork {
                     };
                     let mut reply = ReassembledBundlphin {
                         fyi: None,
+                        shortcut: None,
                         header: BundlphinHeader {
                             id: reply_id,
                             origin: rx_addr,
@@ -1161,6 +1230,7 @@ impl LinearNetwork {
                                 nbr,
                                 pkt.header.clone(),
                                 pkt.route_taken.clone(),
+                                None,
                                 None,
                                 None,
                             );
@@ -1284,6 +1354,7 @@ impl LinearNetwork {
                     let rt_id = self.alloc_id();
                     let sr_id = self.alloc_id();
                     let mut rrep = ReassembledBundlphin {
+                        shortcut: None,
                         fyi: None,
                         header: BundlphinHeader {
                             id: rep_id,
@@ -1322,6 +1393,7 @@ impl LinearNetwork {
                                 nbr,
                                 pkt.header.clone(),
                                 pkt.route_taken.clone(),
+                                None,
                                 None,
                                 None,
                             );
@@ -1504,6 +1576,7 @@ impl LinearNetwork {
                                 pkt.route_taken.clone(),
                                 None,
                                 None,
+                                None,
                             );
                         }
                     }
@@ -1538,6 +1611,8 @@ impl LinearNetwork {
         let sr_id = self.alloc_id();
         let mut pkt = ReassembledBundlphin {
             fyi: None,
+            shortcut: None,
+
             header: BundlphinHeader {
                 id,
                 origin: from,
@@ -1562,48 +1637,183 @@ impl LinearNetwork {
         self.transmit_next_source_hop(from, &mut pkt);
     }
 
+    /// Checks whether `curr` has a strictly shorter path in `Guru Knowledge` to any
+    /// downstream hop in `active_route[pos + 2..]`. Returns the spliced shorter route if found.
+    fn find_shorter_splice(&self, curr: Address, active_route: &[Address]) -> Option<Vec<Address>> {
+        let curr_idx = self.addr_to_pos[&curr];
+        let pos = active_route.iter().position(|&x| x == curr)?;
+        if pos + 2 >= active_route.len() {
+            return None; // Already 1 hop from the end of this SourceRoute segment
+        }
+
+        let mut best_spliced: Option<Vec<Address>> = None;
+        let mut best_gain = 0usize;
+
+        for target_idx in (pos + 2)..active_route.len() {
+            let target = active_route[target_idx];
+            let orig_hops = target_idx - pos;
+            if let Some(guru_path) = self.nodes[curr_idx].guru_knowledge.get(&target) {
+                let new_hops = guru_path.len() - 1;
+                if new_hops < orig_hops {
+                    let gain = orig_hops - new_hops;
+                    if gain > best_gain {
+                        let mut spliced = guru_path.clone();
+                        spliced.extend_from_slice(&active_route[(target_idx + 1)..]);
+                        best_gain = gain;
+                        best_spliced = Some(spliced);
+                    }
+                }
+            }
+        }
+        best_spliced
+    }
+
     fn advance_source_route_if_in_flight(
         &mut self,
         curr: Address,
         pkt: &mut ReassembledBundlphin,
     ) -> bool {
-        let Some(sr) = &pkt.source_route else {
+        // Active route is `shortcut` if in Mode 2, otherwise `source_route` (Mode 1).
+        let active_last = pkt
+            .shortcut
+            .as_ref()
+            .and_then(|sc| sc.route.last().copied())
+            .or_else(|| {
+                pkt.source_route
+                    .as_ref()
+                    .and_then(|sr| sr.route.last().copied())
+            });
+
+        let Some(last_hop) = active_last else {
             return false;
         };
-        if sr.route.last() == Some(&curr) {
+
+        if last_hop == curr {
+            pkt.shortcut = None;
             pkt.source_route = None;
             return false;
         }
+
+        // Check for a shorter Guru Knowledge bypass to any downstream node in the active route.
+        let active_route = pkt
+            .shortcut
+            .as_ref()
+            .map(|sc| sc.route.clone())
+            .or_else(|| pkt.source_route.as_ref().map(|sr| sr.route.clone()))
+            .unwrap();
+
+        if let Some(spliced_route) = self.find_shorter_splice(curr, &active_route) {
+            if let Some(ref mut sc) = pkt.shortcut {
+                // Mode 2 (Already on ShortCut): redirect in-place without splitting!
+                sc.route = spliced_route;
+                self.stats.shortcuts_redirected += 1;
+                self.transmit_next_source_hop(curr, pkt);
+                return true;
+            } else {
+                // Mode 1 (Original SourceRoute): split ONCE—emit 1 braided ShortCut copy
+                // AND continue forwarding the original SourceRoute copy as a fallback.
+                let sc_id = self.alloc_id();
+                let mut sc_pkt = pkt.clone();
+                sc_pkt.shortcut = Some(ShortCutSidecar {
+                    sidecar_id: sc_id,
+                    parent_bundlphin: pkt.header.id,
+                    route: spliced_route,
+                });
+                self.stats.shortcuts_created += 1;
+                self.transmit_next_source_hop(curr, &mut sc_pkt);
+                // Fall through to also advance the original `source_route` packet!
+            }
+        }
+
         self.transmit_next_source_hop(curr, pkt);
         true
     }
 
     fn transmit_next_source_hop(&mut self, curr: Address, pkt: &mut ReassembledBundlphin) {
-        let Some(sr) = pkt.source_route.clone() else {
+        let active_route = pkt
+            .shortcut
+            .as_ref()
+            .map(|sc| sc.route.clone())
+            .or_else(|| pkt.source_route.as_ref().map(|sr| sr.route.clone()));
+
+        let Some(route) = active_route else {
             return;
         };
-        let Some(pos) = sr.route.iter().position(|&x| x == curr) else {
+        let Some(pos) = route.iter().position(|&x| x == curr) else {
             return;
         };
-        if pos + 1 >= sr.route.len() {
+        if pos + 1 >= route.len() {
             return;
         }
-        let next_hop = sr.route[pos + 1];
+        let next_hop = route[pos + 1];
         let curr_idx = self.addr_to_pos[&curr];
-        assert!(
-            self.nodes[curr_idx].physical_links.contains(&next_hop),
-            "Broken physical link {} -> {}",
-            curr,
-            next_hop
-        );
+
+        // If a physical link broke mid-flight:
+        // - If on a `ShortCut`, emit `RERR` back along `RouteTaken` to prune the stale path
+        //   while the braided original `SourceRoute` copy still delivers the packet.
+        if !self.nodes[curr_idx].physical_links.contains(&next_hop) {
+            if pkt.shortcut.is_some() {
+                self.emit_rerr(curr, next_hop, pkt);
+            }
+            return;
+        }
+
         self.transmit_bundlphin(
             curr,
             next_hop,
             pkt.header.clone(),
             pkt.route_taken.clone(),
-            Some(sr),
+            pkt.source_route.clone(),
             pkt.fyi.clone(),
+            pkt.shortcut.clone(),
         );
+    }
+
+    fn emit_rerr(&mut self, dead_from: Address, dead_to: Address, pkt: &ReassembledBundlphin) {
+        let curr_idx = self.addr_to_pos[&dead_from];
+        self.nodes[curr_idx].guru_knowledge.retain(|_, path| {
+            !path.windows(2).any(|w| {
+                (w[0] == dead_from && w[1] == dead_to) || (w[0] == dead_to && w[1] == dead_from)
+            })
+        });
+
+        let Some(rt) = &pkt.route_taken else {
+            return;
+        };
+        if rt.route_taken.len() < 2 {
+            return;
+        }
+        let mut rev_route = rt.route_taken.clone();
+        rev_route.reverse();
+
+        let rerr_id = self.alloc_id();
+        let rt_id = self.alloc_id();
+        let sr_id = self.alloc_id();
+        let mut rerr_pkt = ReassembledBundlphin {
+            header: BundlphinHeader {
+                id: rerr_id,
+                origin: dead_from,
+                destination: rev_route.last().copied(),
+                payload: Payload::Rerr { dead_from, dead_to },
+                requires_route_taken: true,
+                requires_source_route: true,
+                bounced_down_at: HashSet::new(),
+            },
+            route_taken: Some(RouteTakenSidecar {
+                sidecar_id: rt_id,
+                parent_bundlphin: rerr_id,
+                route_taken: vec![dead_from],
+            }),
+            source_route: Some(SourceRouteSidecar {
+                sidecar_id: sr_id,
+                parent_bundlphin: rerr_id,
+                route: rev_route,
+            }),
+            fyi: None,
+            shortcut: None,
+        };
+        self.stats.rerrs_sent += 1;
+        self.transmit_next_source_hop(dead_from, &mut rerr_pkt);
     }
 
     pub fn emit_join_to(&mut self, joining_addr: Address, anchor_rep: Address) {
@@ -1612,6 +1822,7 @@ impl LinearNetwork {
         let target_layer = deepest_shared_layer(joining_addr, anchor_rep).min(L_MAX - 1);
         let target_slot = layer_digit(joining_addr, target_layer);
         let mut pkt = ReassembledBundlphin {
+            shortcut: None,
             fyi: None,
             header: BundlphinHeader {
                 id: join_id,
@@ -1771,7 +1982,7 @@ impl LinearNetwork {
                     parent_bundlphin: rreq_id,
                     route_taken: vec![curr],
                 };
-                self.transmit_bundlphin(curr, nbr, header, Some(rt), None, None);
+                self.transmit_bundlphin(curr, nbr, header, Some(rt), None, None, None);
             }
         }
     }
@@ -2024,5 +2235,84 @@ mod tests {
         let idx30 = net.addr_to_pos[&30];
         net.send_data(0, 30, "after move to 30");
         assert_eq!(net.nodes[idx30].inbox.len(), 1);
+    }
+    #[test]
+    fn test_braided_shortcut_two_mode_no_storm_and_faster_delivery() {
+        let mut net = LinearNetwork::new_1k_line();
+        net.run_actual_bootstrap();
+
+        // Add a direct 1-hop physical shortcut bridge between 62 and 59 (bypassing 61, 60)
+        // AND a second shortcut bridge between 59 and 55 (bypassing 58, 57, 56).
+        let idx62 = net.addr_to_pos[&62];
+        let idx59 = net.addr_to_pos[&59];
+        let idx55 = net.addr_to_pos[&55];
+
+        net.nodes[idx62].physical_links.push(59);
+        net.nodes[idx59].physical_links.push(62);
+        net.nodes[idx62].guru_knowledge.insert(59, vec![62, 59]);
+
+        net.nodes[idx59].physical_links.push(55);
+        net.nodes[idx55].physical_links.push(59);
+        net.nodes[idx59].guru_knowledge.insert(55, vec![59, 55]);
+
+        // Segment 1 (0 -> 59) splits once at 62 (Mode 1), and Segment 2 (59 -> 55) splits once at 59 (Mode 1),
+        // while any multi-hop ShortCut redirects in-place (Mode 2) without exponential packet storms.
+        let idx1 = net.addr_to_pos[&1];
+        net.send_data(0, 1, "braided shortcut test");
+
+        assert_eq!(
+            net.stats.shortcuts_created, 2,
+            "Mode 1 must split once per shortcutted segment (at 62 and 59), never exponentially"
+        );
+        assert_eq!(
+            net.nodes[idx1].inbox.len(),
+            1,
+            "Destination 1 must deliver exactly 1 copy after deduplicating braided arrivals"
+        );
+        assert!(
+            net.stats.duplicate_deliveries_dropped <= 2,
+            "Destination 1 must never deliver duplicate braided copies"
+        );
+
+        // First arrival at Node 1 took the shorter braided path (< 63 nodes)!
+        let taken = &net.nodes[idx1].inbox[0]
+            .route_taken
+            .as_ref()
+            .unwrap()
+            .route_taken;
+        assert!(
+            taken.len() < 63,
+            "Expected braided ShortCut path (< 63 nodes), got {}",
+            taken.len()
+        );
+    }
+    #[test]
+    fn test_shortcut_link_break_emits_rerr_while_original_delivers() {
+        let mut net = LinearNetwork::new_1k_line();
+        net.run_actual_bootstrap();
+
+        // Install a shortcut path `[62, 59]` at Node 62, then sever the physical link `62 -/- 59`
+        // without notifying 62 yet so the ShortCut copy hits a broken link mid-flight.
+        let idx62 = net.addr_to_pos[&62];
+        net.nodes[idx62].guru_knowledge.insert(59, vec![62, 59]);
+
+        let idx1 = net.addr_to_pos[&1];
+        net.send_data(0, 1, "shortcut break with original fallback");
+
+        assert_eq!(
+            net.stats.shortcuts_created, 1,
+            "Expected 62 to attempt braided ShortCut"
+        );
+        assert!(
+            net.stats.rerrs_sent > 0,
+            "Expected broken ShortCut link to emit RERR"
+        );
+        assert_ne!(
+            net.nodes[idx62].guru_knowledge.get(&59),
+            Some(&vec![62, 59]),
+            "Expected RERR to prune broken 1-hop `[62, 59]` shortcut from Node 62's Guru Knowledge"
+        );
+        // Meanwhile, the braided original SourceRoute `[0, 62, 61, 60, 59]` still delivered!
+        assert_eq!(net.nodes[idx1].inbox.len(), 1);
     }
 }
