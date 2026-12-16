@@ -12,6 +12,7 @@ trait Transceiver<const ID: u8, Packet> {
 ```
 this makes the proprigater harder as it has to be away of what `ID`s the node's trancseviers are on
 */
+pub mod bespoke_tests;
 pub mod bubble_bucket;
 pub mod codettes;
 pub mod frontends;

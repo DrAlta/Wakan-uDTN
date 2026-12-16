@@ -1,5 +1,5 @@
 /*
-http://altaserver.local/mediawiki/index.php/Wakan:Inosculated_Tree_Routing#The_Inoscul_Overlay
+http://altaserver.local/mediawiki/index.php/Wakan:Inoculated_Tree_Routing#The_Inoscul_Overlay
 
 //! I need to change this to use 4 entries for level as the it the optimal
 //! number that allows 64 bit address to use 128 entries on a minimun of 1k

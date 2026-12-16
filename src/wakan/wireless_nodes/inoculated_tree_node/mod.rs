@@ -16,11 +16,11 @@ this has the advantage as a node only needs minimum amount of memory to particip
 //! mini version 4*4*4*4= 256
 //!
 use crate::wakan::modules::{
-    inoscul,
+    inoculated_tree,
     sparce_over_undernet, // sparce_over_undernet use used for the bucket overlays
     undernet,
 };
 
-pub struct InosculatedTreeNode {}
+pub struct InoculatedTreeNode {}
 
-pub enum InosculatedTreePacket {}
+pub enum InoculatedTreePacket {}

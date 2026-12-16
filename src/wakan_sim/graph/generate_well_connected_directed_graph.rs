@@ -17,7 +17,7 @@ impl<P, N: WirelessNode<P, C>, C> Graph<P, N, C> {
         a.shuffle(rng);
         let mut graph: HashMap<NodeId, BTreeSet<NodeId>> = a
             .iter()
-            .map(|(a, config)| (a.clone(), BTreeSet::new()))
+            .map(|(a, _config)| (a.clone(), BTreeSet::new()))
             .collect();
 
         let (outward_root, config) = a.pop().unwrap();

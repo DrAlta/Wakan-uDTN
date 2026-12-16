@@ -3,6 +3,41 @@ name = "wakan-sim"
 version = "0.1.0"
 edition = "2021"
 
+[[bin]]
+name = "beacon_test"
+path = "src/bin/beacon_test.rs"
+required-features = ["beepy_node"]
+
+[[bin]]
+name = "chad"
+path = "src/bin/chad.rs"
+required-features = ["scoms_tree_node"]
+
+[[bin]]
+name = "donut_graph_test"
+path = "src/bin/donut_graph_test.rs"
+required-features = ["beepy_node"]
+
+[[bin]]
+name = "headless_template"
+path = "src/bin/headless_template.rs"
+required-features = ["flood_node"]
+
+[[bin]]
+name = "local_minimum_clusters"
+path = "src/bin/local_minimum_clusters.rs"
+required-features = ["local_minimum_cluster_node"]
+
+[[bin]]
+name = "scoms1"
+path = "src/bin/scoms1.rs"
+required-features = ["scoms_tree_node"]
+
+[[bin]]
+name = "scoms2"
+path = "src/bin/scoms2.rs"
+required-features = ["scoms_tree_node"]
+
 [dependencies]
 macroquad = "0.4.13"
 serde = { version = "1.0", features = ["derive"] }
@@ -30,3 +65,21 @@ trace-scoms-tree-node-update = []
 trace-scoms-tree-node-update-tree-merge = []
 trace-wakan-node = []
 zillions-of-trees-node-update = []
+# modules
+approach = []
+beacon_throttling = []
+inoculated_tree = []
+lahar_routing = []
+prophet = []
+sparce_over_undernet = []
+undernet = []
+# nodes
+beepy_node = []
+flood_node = []
+inoculated_tree_node = []
+local_minimum_cluster_node = []
+lahar_node = []
+scoms_tree_node = []
+virtual_vote_node = []
+wakan_node = []
+zillions_of_trees_node = []

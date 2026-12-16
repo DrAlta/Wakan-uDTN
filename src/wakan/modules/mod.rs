@@ -1,7 +1,14 @@
+#[cfg(feature = "approach")]
 pub mod approach;
+#[cfg(feature = "beacon_throttling")]
 pub mod beacon_throttling;
-pub mod inoscul;
+#[cfg(feature = "inoculated_tree")]
+pub mod inoculated_tree;
+#[cfg(feature = "lahar_routing")]
 pub mod lahar_routing;
+#[cfg(feature = "prophet")]
 pub mod prophet;
+#[cfg(feature = "sparce_over_undernet")]
 pub mod sparce_over_undernet;
+#[cfg(feature = "undernet")]
 pub mod undernet;

@@ -7,7 +7,7 @@ use ghx_constrained_delaunay::{
 use qol::AsA;
 use rand::{Rng, SeedableRng};
 
-use crate::wakan_sim::{Graph, Node, NodeId, RawNode, WirelessNode};
+use crate::wakan_sim::{Graph, Node, NodeId, /*RawNode,*/ WirelessNode};
 
 impl<P, N: WirelessNode<P, C>, C> Graph<P, N, C> {
     pub fn generate_random_graph(
@@ -23,7 +23,7 @@ impl<P, N: WirelessNode<P, C>, C> Graph<P, N, C> {
         // Step 1: Create RawNodes with random positions
         let mut raw_nodes = Vec::<Node<P, N, C>>::new();
         // Place nodes with minimum distance constraint
-        for (node_id, wireless_node) in nodes {
+        for (_node_id, wireless_node) in nodes {
             let x = rng.random_range(50.0..(width - 50.0));
             let y = rng.random_range(50.0..(height - 50.0));
 

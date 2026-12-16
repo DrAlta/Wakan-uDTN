@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use super::BeaconThrottling;
 use crate::wakan_sim::Time;
 
@@ -40,7 +39,7 @@ impl<const TARGET_INTERVAL: Time, const MIN_BEACON_INTERVAL: Time>
             .time_of_last_hlu_received
             .max(self.time_of_last_hlu_broadcast);
 
-        let mut next_strike = last_beacon + self.adjusted_beacon_interval;
+        let next_strike = last_beacon + self.adjusted_beacon_interval;
         let nsa = last_beacon + MIN_BEACON_INTERVAL + MIN_BEACON_INTERVAL;
         self.time_of_next_beacon = next_strike.max(nsa);
     }
