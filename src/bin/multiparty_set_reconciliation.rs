@@ -36,13 +36,16 @@ fn xor_fingerprint<I: IntoIterator<Item = u64>>(iter: I) -> u64 {
 
 #[derive(Clone, Debug)]
 enum Payload {
-    /// Content-bounded binary split over [low, mid) and [mid, high).
+    /// Content-bounded binary split over [low, mid) and [mid, high),
+    /// including saturated item counts (u8) so sparser nodes defer to denser ones.
     Split {
         low: u64,
         mid: u64,
         high: u64,
         fp_left: u64,
         fp_right: u64,
+        count_left: u8,
+        count_right: u8,
     },
     /// Base-case raw ID list for small mismatched spans.
     IdList {
@@ -60,12 +63,12 @@ impl Payload {
         }
     }
 
-    /// Simulated LoRa wire size (using 4-byte prefixes + 8-byte truncated hashes).
+    /// Simulated LoRa wire size (4-byte prefixes + 8-byte truncated hashes + 2B counts).
     fn wire_bytes(&self) -> usize {
         match self {
-            // 2B header + 3*4B bounds (low, mid, high) + 2*8B fingerprints = 30 bytes
-            Payload::Split { .. } => 30,
-            // 2B header + 2*4B bounds (low, high) + 8B per ID
+            // 2B header + 3*4B bounds + 2*8B fingerprints + 2*1B counts = 32 bytes
+            Payload::Split { .. } => 32,
+            // 2B header + 2*4B bounds + 8B per ID
             Payload::IdList { ids, .. } => 10 + (ids.len() * 8),
         }
     }
@@ -80,8 +83,8 @@ struct Packet {
 struct Node {
     id: usize,
     items: BTreeSet<u64>,
-    /// Set of mismatched ranges (low, high) awaiting transmission in our TDMA slot.
-    pending: BTreeSet<(u64, u64)>,
+    /// Maps (low, high) -> `defer_turns` (number of TDMA turns to yield to denser peers).
+    pending: BTreeMap<(u64, u64), u8>,
 }
 
 impl Node {
@@ -89,12 +92,16 @@ impl Node {
         Self {
             id,
             items,
-            pending: BTreeSet::new(),
+            pending: BTreeMap::new(),
         }
     }
 
     fn range_items(&self, low: u64, high: u64) -> Vec<u64> {
         self.items.range(low..high).copied().collect()
+    }
+
+    fn range_count(&self, low: u64, high: u64) -> usize {
+        self.items.range(low..high).count()
     }
 
     fn fingerprint(&self, low: u64, high: u64) -> u64 {
@@ -114,25 +121,63 @@ impl Node {
             let mid = items[items.len() / 2];
             let fp_left = self.fingerprint(low, mid);
             let fp_right = self.fingerprint(mid, high);
+            let count_left = self.range_count(low, mid).min(255) as u8;
+            let count_right = self.range_count(mid, high).min(255) as u8;
             Payload::Split {
                 low,
                 mid,
                 high,
                 fp_left,
                 fp_right,
+                count_left,
+                count_right,
             }
         }
     }
 
-    /// Picks the narrowest pending range first so leaf IdLists heal neighbors early.
+    /// Called when this node's TDMA slot arrives.
+    /// Decrements defer counters, skips ranges yielding to denser peers, and picks the
+    /// narrowest ready range (preferring non-empty ranges over empty prompt ranges).
     fn pop_next_payload(&mut self) -> Option<Payload> {
-        let best_range = self
+        // Find the best ready range (defer_turns == 0), prioritizing:
+        // 1. Non-empty ranges over empty ranges
+        // 2. Narrowest key span (high - low) first
+        let ready_range = self
             .pending
             .iter()
-            .min_by_key(|&&(low, high)| high - low)
-            .copied()?;
-        self.pending.remove(&best_range);
-        Some(self.build_payload(best_range.0, best_range.1))
+            .filter(|(_, &defer)| defer == 0)
+            .min_by_key(|&(&(low, high), _)| {
+                let is_empty = self.range_count(low, high) == 0;
+                (is_empty, high - low)
+            })
+            .map(|(&range, _)| range);
+
+        // Decrement defer counters on all deferred ranges for the next TDMA frame.
+        for defer in self.pending.values_mut() {
+            if *defer > 0 {
+                *defer -= 1;
+            }
+        }
+
+        let range = ready_range?;
+
+        // Optimization 1: If we hold 0 items in this range, yield 1 turn so any neighbor
+        // that actually holds items in this span broadcasts them directly first.
+        if self.range_count(range.0, range.1) == 0 {
+            self.pending.insert(range, 1);
+            // Try picking another ready non-empty range if one exists in our queue.
+            let fallback = self
+                .pending
+                .iter()
+                .filter(|&(&r, &defer)| defer == 0 && self.range_count(r.0, r.1) > 0)
+                .min_by_key(|&(&(low, high), _)| high - low)
+                .map(|(&r, _)| r)?;
+            self.pending.remove(&fallback);
+            return Some(self.build_payload(fallback.0, fallback.1));
+        }
+
+        self.pending.remove(&range);
+        Some(self.build_payload(range.0, range.1))
     }
 
     /// Processes an overheard broadcast packet during another node's TDMA slot.
@@ -141,7 +186,7 @@ impl Node {
 
         // Suppress any identical or wider pending ranges now superseded by this packet.
         self.pending
-            .retain(|&(p_low, p_high)| !(p_low <= b_low && p_high >= b_high));
+            .retain(|&(p_low, p_high), _| !(p_low <= b_low && p_high >= b_high));
 
         match &pkt.payload {
             Payload::Split {
@@ -150,12 +195,20 @@ impl Node {
                 high,
                 fp_left,
                 fp_right,
+                count_left,
+                count_right,
             } => {
                 if self.fingerprint(*low, *mid) != *fp_left {
-                    self.pending.insert((*low, *mid));
+                    let my_count = self.range_count(*low, *mid).min(255) as u8;
+                    // Optimization 2: Defer 1 turn if the sender has strictly more items
+                    // in this half, letting denser peers split or send IdLists first.
+                    let defer = if my_count < *count_left { 1 } else { 0 };
+                    self.pending.insert((*low, *mid), defer);
                 }
                 if self.fingerprint(*mid, *high) != *fp_right {
-                    self.pending.insert((*mid, *high));
+                    let my_count = self.range_count(*mid, *high).min(255) as u8;
+                    let defer = if my_count < *count_right { 1 } else { 0 };
+                    self.pending.insert((*mid, *high), defer);
                 }
             }
             Payload::IdList { low, high, ids } => {
@@ -165,7 +218,7 @@ impl Node {
                 }
                 // If our fingerprint still differs, we hold extra items in [low, high).
                 if self.fingerprint(*low, *high) != sender_fp {
-                    self.pending.insert((*low, *high));
+                    self.pending.insert((*low, *high), 0);
                 }
             }
         }
@@ -206,7 +259,7 @@ fn main() {
     );
 
     // 2. Node 0 queues the root range [0, MAX_KEY) for Slot 0.
-    nodes[0].pending.insert((0, MAX_KEY));
+    nodes[0].pending.insert((0, MAX_KEY), 0);
 
     // 3. Deterministic Round-Robin TDMA loop.
     let mut total_slots = 0usize;
@@ -216,7 +269,6 @@ fn main() {
     let mut per_node_tx = vec![0usize; num_nodes];
 
     loop {
-        // Stop once every node's pending queue is empty.
         if nodes.iter().all(|n| n.pending.is_empty()) {
             break;
         }
@@ -240,7 +292,6 @@ fn main() {
                 }
             }
         } else {
-            // Node has no mismatched ranges to report -> stays silent to save airtime.
             silent_slots += 1;
         }
     }
@@ -249,7 +300,7 @@ fn main() {
     let all_converged = nodes.iter().all(|n| n.items == ground_truth_union);
     let tdma_frames = (total_slots + num_nodes - 1) / num_nodes;
 
-    println!("\nTDMA Simulation complete:");
+    println!("\nOptimized TDMA Simulation complete:");
     println!("  Converged 100% across all nodes: {}", all_converged);
     println!(
         "  Total TDMA slots elapsed:        {} ({} full round-robin frames)",
