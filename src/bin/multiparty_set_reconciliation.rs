@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const LEAF_THRESHOLD: usize = 4;
 const MAX_KEY: u64 = u64::MAX;
 
-/// Deterministic PRNG (XorShift64) so the simulation runs with zero external crates.
+/// Deterministic PRNG (XorShift64) used only to generate the test dataset.
 struct Rng(u64);
 
 impl Rng {
@@ -77,17 +77,11 @@ struct Packet {
     payload: Payload,
 }
 
-#[derive(Clone, Debug)]
-struct PendingTx {
-    fire_tick: u64,
-    payload: Payload,
-}
-
 struct Node {
     id: usize,
     items: BTreeSet<u64>,
-    /// Keyed by (low, high) range so duplicate tasks for the same span merge cleanly.
-    pending: BTreeMap<(u64, u64), PendingTx>,
+    /// Set of mismatched ranges (low, high) awaiting transmission in our TDMA slot.
+    pending: BTreeSet<(u64, u64)>,
 }
 
 impl Node {
@@ -95,7 +89,7 @@ impl Node {
         Self {
             id,
             items,
-            pending: BTreeMap::new(),
+            pending: BTreeSet::new(),
         }
     }
 
@@ -129,45 +123,25 @@ impl Node {
             }
         }
     }
-    /// 1. Widen jitter so 5+ disagreeing nodes don't pick the same slot.
-    fn schedule_range(&mut self, low: u64, high: u64, now: u64, rng: &mut Rng) {
-        let local_count = self.items.range(low..high).count() as u64;
-        let density_delay = if local_count == 0 {
-            40 // Wait for nodes that actually hold items in this span to speak first
-        } else {
-            (32 / local_count).max(1)
-        };
-        let jitter = rng.range(1, 24); // Wider contention window for 6+ nodes
-        let fire_tick = now + density_delay + jitter;
 
-        let payload = self.build_payload(low, high);
-        self.pending
-            .entry((low, high))
-            .and_modify(|existing| {
-                if fire_tick < existing.fire_tick {
-                    existing.fire_tick = fire_tick;
-                    existing.payload = payload.clone();
-                }
-            })
-            .or_insert(PendingTx { fire_tick, payload });
+    /// Picks the narrowest pending range first so leaf IdLists heal neighbors early.
+    fn pop_next_payload(&mut self) -> Option<Payload> {
+        let best_range = self
+            .pending
+            .iter()
+            .min_by_key(|&&(low, high)| high - low)
+            .copied()?;
+        self.pending.remove(&best_range);
+        Some(self.build_payload(best_range.0, best_range.1))
     }
 
-    /// Processes an overheard broadcast packet from a peer.
-    fn on_overhear(&mut self, pkt: &Packet, now: u64, rng: &mut Rng) {
+    /// Processes an overheard broadcast packet during another node's TDMA slot.
+    fn on_overhear(&mut self, pkt: &Packet) {
         let (b_low, b_high) = pkt.payload.bounds();
 
-        // 1. Only suppress pending ranges that are IDENTICAL to or WIDER than the overheard range.
-        // Never cancel a narrower, already-refined child sub-range!
+        // Suppress any identical or wider pending ranges now superseded by this packet.
         self.pending
-            .retain(|&(p_low, p_high), _| !(p_low <= b_low && p_high >= b_high));
-
-        // 2. Carrier-sense defer: if our earliest timer is about to fire right now,
-        // add a small random defer so everyone doesn't jump onto the channel the instant it clears.
-        if let Some((_, tx)) = self.pending.iter_mut().min_by_key(|(_, tx)| tx.fire_tick) {
-            if tx.fire_tick <= now + 1 {
-                tx.fire_tick = now + rng.range(2, 18);
-            }
-        }
+            .retain(|&(p_low, p_high)| !(p_low <= b_low && p_high >= b_high));
 
         match &pkt.payload {
             Payload::Split {
@@ -178,10 +152,10 @@ impl Node {
                 fp_right,
             } => {
                 if self.fingerprint(*low, *mid) != *fp_left {
-                    self.schedule_range(*low, *mid, now, rng);
+                    self.pending.insert((*low, *mid));
                 }
                 if self.fingerprint(*mid, *high) != *fp_right {
-                    self.schedule_range(*mid, *high, now, rng);
+                    self.pending.insert((*mid, *high));
                 }
             }
             Payload::IdList { low, high, ids } => {
@@ -189,8 +163,9 @@ impl Node {
                 for &id in ids {
                     self.items.insert(id);
                 }
+                // If our fingerprint still differs, we hold extra items in [low, high).
                 if self.fingerprint(*low, *high) != sender_fp {
-                    self.schedule_range(*low, *high, now, rng);
+                    self.pending.insert((*low, *high));
                 }
             }
         }
@@ -201,7 +176,7 @@ fn main() {
     let mut rng = Rng::new(42);
     let num_nodes = 6;
 
-    // 1. Create a shared base log of 500 items, plus divergent/missing items per node.
+    // 1. Create the exact same 590-item dataset for a direct apples-to-apples benchmark.
     let mut shared_base = Vec::new();
     for _ in 0..500 {
         shared_base.push(rng.next_u64() % (MAX_KEY - 1));
@@ -212,13 +187,11 @@ fn main() {
 
     for node_id in 0..num_nodes {
         let mut set = BTreeSet::new();
-        // Each node has ~95% of the shared base log
         for &item in &shared_base {
             if rng.range(1, 100) <= 95 {
                 set.insert(item);
             }
         }
-        // Each node also appends 15 unique local items
         for _ in 0..15 {
             set.insert(rng.next_u64() % (MAX_KEY - 1));
         }
@@ -231,121 +204,66 @@ fn main() {
         num_nodes,
         ground_truth_union.len()
     );
-    for n in &nodes {
-        println!(
-            "  Node {}: {} items (missing {} items)",
-            n.id,
-            n.items.len(),
-            ground_truth_union.len() - n.items.len()
-        );
-    }
 
-    // 2. Node 0 initiates by scheduling the root range [0, MAX_KEY) at tick 0.
-    let init_payload = nodes[0].build_payload(0, MAX_KEY);
-    nodes[0].pending.insert(
-        (0, MAX_KEY),
-        PendingTx {
-            fire_tick: 0,
-            payload: init_payload,
-        },
-    );
+    // 2. Node 0 queues the root range [0, MAX_KEY) for Slot 0.
+    nodes[0].pending.insert((0, MAX_KEY));
 
-    // 3. Discrete-slot LoRa broadcast simulation loop.
-    let mut tick = 0u64;
-    let mut packets_sent = 0usize;
+    // 3. Deterministic Round-Robin TDMA loop.
+    let mut total_slots = 0usize;
+    let mut active_broadcasts = 0usize;
+    let mut silent_slots = 0usize;
     let mut total_bytes = 0usize;
-    let mut collisions = 0usize;
+    let mut per_node_tx = vec![0usize; num_nodes];
 
-    while tick < 100_000 {
-        // Find all nodes whose earliest timer is due on this slot.
-        let mut ready_nodes = Vec::new();
-        for node in &nodes {
-            if let Some((_, tx)) = node.pending.iter().min_by_key(|(_, tx)| tx.fire_tick) {
-                if tx.fire_tick <= tick {
-                    ready_nodes.push(node.id);
-                }
-            }
+    loop {
+        // Stop once every node's pending queue is empty.
+        if nodes.iter().all(|n| n.pending.is_empty()) {
+            break;
         }
 
-        // 2. Each node only contends with its SINGLE earliest pending range.
-        let mut ready_nodes = Vec::new();
-        for node in &nodes {
-            if let Some((_, tx)) = node.pending.iter().min_by_key(|(_, tx)| tx.fire_tick) {
-                if tx.fire_tick <= tick {
-                    ready_nodes.push(node.id);
-                }
-            }
-        }
+        let tx_id = total_slots % num_nodes;
+        total_slots += 1;
 
-        if ready_nodes.len() > 1 {
-            collisions += 1;
-            for node_id in ready_nodes {
-                if let Some((&range_key, _)) = nodes[node_id]
-                    .pending
-                    .iter()
-                    .min_by_key(|(_, tx)| tx.fire_tick)
-                {
-                    if let Some(tx) = nodes[node_id].pending.get_mut(&range_key) {
-                        // 3. Wider randomized backoff on collision
-                        tx.fire_tick = tick + rng.range(2, 100);
-                    }
-                }
-            }
-        } else {
-                    if ready_nodes.is_empty() {
-            // Advance clock directly to the next scheduled timer if any remain.
-            let next_tick = nodes
-                .iter()
-                .filter_map(|n| n.pending.values().map(|tx| tx.fire_tick).min())
-                .min();
-            match next_tick {
-                Some(t) => {
-                    tick = t;
-                    continue;
-                }
-                None => break, // All queues empty -> protocol converged!
-            }
-        }
-            // Clean single broadcast heard by all other nodes.
-            let tx_id = ready_nodes[0];
-            let (&range_key, _) = nodes[tx_id]
-                .pending
-                .iter()
-                .min_by_key(|(_, tx)| tx.fire_tick)
-                .unwrap();
-            let tx = nodes[tx_id].pending.remove(&range_key).unwrap();
+        if let Some(payload) = nodes[tx_id].pop_next_payload() {
+            active_broadcasts += 1;
+            per_node_tx[tx_id] += 1;
+            total_bytes += payload.wire_bytes();
 
             let pkt = Packet {
                 sender: tx_id,
-                payload: tx.payload,
+                payload,
             };
-            packets_sent += 1;
-            total_bytes += pkt.payload.wire_bytes();
 
             for rx_id in 0..num_nodes {
                 if rx_id != tx_id {
-                    nodes[rx_id].on_overhear(&pkt, tick, &mut rng);
+                    nodes[rx_id].on_overhear(&pkt);
                 }
             }
+        } else {
+            // Node has no mismatched ranges to report -> stays silent to save airtime.
+            silent_slots += 1;
         }
-
-        tick += 1;
     }
 
-    // 4. Verify 100% convergence across all nodes.
-    let mut iter = nodes.iter();
-    let Some(x) = iter.next() else {panic!()};
-    let y = &x.items;
-    let all_converged = iter.all(|n| &n.items == y);
-    println!("\nSimulation complete:");
+    // 4. Report TDMA benchmark metrics.
+    let all_converged = nodes.iter().all(|n| n.items == ground_truth_union);
+    let tdma_frames = (total_slots + num_nodes - 1) / num_nodes;
+
+    println!("\nTDMA Simulation complete:");
     println!("  Converged 100% across all nodes: {}", all_converged);
-    println!("  Total LoRa broadcasts:           {}", packets_sent);
-    println!("  Total RF collisions:             {}", collisions);
+    println!(
+        "  Total TDMA slots elapsed:        {} ({} full round-robin frames)",
+        total_slots, tdma_frames
+    );
+    println!(
+        "  Active LoRa broadcasts:          {} ({} silent/skipped slots)",
+        active_broadcasts, silent_slots
+    );
+    println!("  RF collisions:                   0 (guaranteed by TDMA)");
     println!(
         "  Total airtime payload:           {} bytes ({:.1} bytes/packet avg)",
         total_bytes,
-        total_bytes as f64 / packets_sent.max(1) as f64
+        total_bytes as f64 / active_broadcasts.max(1) as f64
     );
-    println!("  Simulated time slots elapsed:    {}", tick);
+    println!("  Broadcasts per node:             {:?}", per_node_tx);
 }
-*/
