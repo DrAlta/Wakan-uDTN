@@ -61,8 +61,7 @@ fn erf_approx(x: f64) -> f64 {
     let t = 1.0 / (1.0 + 0.3275911 * x);
     let poly = t
         * (0.254829592
-            + t * (-0.284496736
-                + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+            + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
     sign * (1.0 - poly * (-x * x).exp())
 }
 
@@ -217,8 +216,7 @@ impl ToroidalDist2D {
             erf_approx(z).clamp(0.05, 1.0)
         };
 
-        let spread_cover =
-            axis_cover(self.sd.0, sample.sd.0) * axis_cover(self.sd.1, sample.sd.1);
+        let spread_cover = axis_cover(self.sd.0, sample.sd.0) * axis_cover(self.sd.1, sample.sd.1);
 
         // Discount coverage if the sample's center is offset from the population center
         let sx = self.sd.0.max(MIN_SD);
@@ -248,18 +246,14 @@ impl ToroidalDist2D {
             let d_mu = wrapped_diff(new_m, old_m);
             let updated_m = (old_m + alpha * d_mu).rem_euclid(1.0);
 
-            let updated_var = keep * (old_s * old_s)
-                + alpha * (new_s * new_s)
-                + alpha * keep * (d_mu * d_mu);
+            let updated_var =
+                keep * (old_s * old_s) + alpha * (new_s * new_s) + alpha * keep * (d_mu * d_mu);
 
-            (
-                updated_m,
-                updated_var.sqrt().clamp(MIN_SD, MAX_TOROIDAL_SD),
-            )
+            (updated_m, updated_var.sqrt().clamp(MIN_SD, MAX_TOROIDAL_SD))
         };
-let (mx, sx) = merge_axis(self.mean.0, self.sd.0, sample.mean.0, sample.sd.0);
-let (my, sy) = merge_axis(self.mean.1, self.sd.1, sample.mean.1, sample.sd.1);
-self.mean = (mx, my);
-self.sd = (sx, sy);
-}
+        let (mx, sx) = merge_axis(self.mean.0, self.sd.0, sample.mean.0, sample.sd.0);
+        let (my, sy) = merge_axis(self.mean.1, self.sd.1, sample.mean.1, sample.sd.1);
+        self.mean = (mx, my);
+        self.sd = (sx, sy);
+    }
 }
