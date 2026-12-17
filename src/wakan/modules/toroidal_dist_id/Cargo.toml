@@ -1,0 +1,8 @@
+[package]
+name = "toroidal-dist-id"
+version = "0.1.0"
+edition = "2021"
+description = "Zero-config repeating-plane 2D statistical distribution IDs for Opportunistic Contact Forging networks"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
