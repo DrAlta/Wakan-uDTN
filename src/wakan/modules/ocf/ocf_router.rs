@@ -1,0 +1,593 @@
+use std::collections::{HashMap, HashSet};
+
+use crate::wakan::modules::toroidal_dist_id::{
+    CarrierBid, CliqueState, ConfluGraph, ConfluKey, ConfluSession, LeaveOutcome, MeetingCounts,
+    PheromoneHop, PheromoneTrail, Point2D, PrecisionTier, RoutingTarget, SettleOutcome,
+    ToroidalDist2D, TruncatedDistId,
+};
+use crate::wakan_sim::{NodeId, Time, Transmission};
+
+use super::{BundleTarget, OcfBundle, OcfConfig, OcfPacket};
+
+/// Tracks an active Wi-Fi contact forged over the LoRa control plane.
+#[derive(Debug, Clone)]
+struct ForgedWindow {
+    peer_u64: u64,
+    expires_at: Time,
+    wifi_ready: bool,
+}
+
+/// Opportunistic Contact Forging (OCF) Router.
+///
+/// Combines emergent repeating-plane `Conflu` / `Clique` discovery (`toroidal_dist_id`)
+/// with dual-radio scheduling: LoRa negotiates paths and forges contacts on demand,
+/// while Wi-Fi wakes strictly to transfer negotiated bundles.
+#[derive(Debug, Clone)]
+pub struct OcfRouter {
+    id: NodeId,
+    id_u64: u64,
+    point: Point2D,
+    cfg: OcfConfig,
+
+    // Topological clustering & pub/sub communities
+    session: ConfluSession,
+    last_finalized_conflu: Option<ToroidalDist2D>,
+    conflu_trail: Vec<ToroidalDist2D>,
+    cliques: HashMap<u32, CliqueState>,
+    active_topic_peers: HashMap<u32, HashMap<u64, Point2D>>,
+    local_subscriptions: HashSet<u32>,
+
+    // Empirical encounter memory & backward-chained contact graph
+    meetings: MeetingCounts,
+    graph: ConfluGraph,
+
+    // Active neighborhood tracking (peer_u64 -> last_seen)
+    active_peers: HashMap<u64, Time>,
+    peer_node_ids: HashMap<u64, NodeId>,
+
+    // Bundle storage & delivery suppression
+    bundles: HashMap<u64, OcfBundle>,
+    delivered: HashSet<u64>,
+    next_bundle_id: u64,
+
+    // Cooperative bidding & forged Wi-Fi rendezvous windows
+    collected_bids: HashMap<u64, Vec<CarrierBid>>,
+    announced_this_epoch: HashSet<u64>,
+    forged_windows: HashMap<u64, ForgedWindow>,
+
+    // Timers
+    next_beacon: Time,
+}
+
+impl OcfRouter {
+    pub fn new(id: NodeId, id_u64: u64, cfg: OcfConfig) -> Self {
+        let point = Point2D::from_u64(id_u64);
+        Self {
+            id,
+            id_u64,
+            point,
+            session: ConfluSession::new(
+                point,
+                cfg.min_newbies_for_timeout,
+                cfg.departure_threshold,
+            ),
+            last_finalized_conflu: None,
+            conflu_trail: Vec::new(),
+            cliques: HashMap::new(),
+            active_topic_peers: HashMap::new(),
+            local_subscriptions: HashSet::new(),
+            meetings: MeetingCounts::new(cfg.ticket_budget, cfg.match_threshold, id_u64),
+            graph: ConfluGraph::new(cfg.match_threshold),
+            active_peers: HashMap::new(),
+            peer_node_ids: HashMap::new(),
+            bundles: HashMap::new(),
+            delivered: HashSet::new(),
+            next_bundle_id: 0,
+            collected_bids: HashMap::new(),
+            announced_this_epoch: HashSet::new(),
+            forged_windows: HashMap::new(),
+            next_beacon: 0,
+            cfg,
+        }
+    }
+
+    /// Subscribes this node to a pub/sub topic so nearby peers update their `CliqueState`.
+    pub fn subscribe(&mut self, topic: u32) {
+        self.local_subscriptions.insert(topic);
+    }
+
+    /// Creates a new local bundle destined for a specific node or pub/sub topic.
+    pub fn create_bundle(
+        &mut self,
+        now: Time,
+        target: BundleTarget,
+        size_bytes: usize,
+    ) -> OcfBundle {
+        let id = (self.id_u64 << 32) | (self.next_bundle_id & 0xFFFF_FFFF);
+        self.next_bundle_id += 1;
+
+        let bundle = OcfBundle {
+            id,
+            src: self.id_u64,
+            target,
+            created_at: now,
+            ttl: self.cfg.default_ttl,
+            size_bytes,
+            target_conflu: None,
+        };
+        self.bundles.insert(id, bundle.clone());
+        bundle
+    }
+
+    /// Returns true if the Wi-Fi radio currently has at least one active forged contact window.
+    pub fn is_wifi_awake(&self) -> bool {
+        !self.forged_windows.is_empty()
+    }
+
+    /// Main per-tick simulation step.
+    pub fn tick(
+        &mut self,
+        now: Time,
+        incoming: Vec<OcfPacket>,
+        visible_lora_peers: &HashSet<NodeId>,
+    ) -> Vec<Transmission<OcfPacket>> {
+        let mut out = Vec::new();
+
+        // 1. Evict expired bundles and expired forged Wi-Fi rendezvous windows
+        self.bundles
+            .retain(|_, b| now.saturating_sub(b.created_at) < b.ttl);
+        self.forged_windows.retain(|_, w| now <= w.expires_at);
+
+        // 2. Process incoming LoRa and Wi-Fi frames
+        for pkt in incoming {
+            self.handle_packet(now, pkt, &mut out);
+        }
+
+        // 3. Detect disconnected peers (timed out or no longer visible)
+        let timeout = self.cfg.link_timeout;
+        let disconnected: Vec<u64> = self
+            .active_peers
+            .iter()
+            .filter_map(|(&peer_u64, &last_seen)| {
+                let still_visible = self
+                    .peer_node_ids
+                    .get(&peer_u64)
+                    .map(|nid| visible_lora_peers.contains(nid))
+                    .unwrap_or(false);
+                if !still_visible || now.saturating_sub(last_seen) > timeout {
+                    Some(peer_u64)
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        for peer_u64 in disconnected {
+            self.active_peers.remove(&peer_u64);
+            self.handle_peer_leave(peer_u64);
+        }
+
+        // 4. Advance ConfluSession adaptive arrival window
+        if let SettleOutcome::EnteredNewConflu(transit_id) = self.session.tick(now) {
+            self.finalize_conflu_epoch(transit_id);
+        }
+
+        // 5. Emit periodic LoRa beacon (Control Plane)
+        if now >= self.next_beacon {
+            let beacon = OcfPacket::LoRaBeacon {
+                from: self.id.clone(),
+                from_u64: self.id_u64,
+                subscribed_topics: self.local_subscriptions.iter().copied().collect(),
+                trail: self.build_outgoing_trail(),
+            };
+            out.push(Transmission::new(now + 1, beacon));
+            self.next_beacon = now + self.cfg.beacon_interval;
+        }
+
+        // 6. Cooperative bundle announcements & contact forging over LoRa
+        self.drive_cooperative_forging(now, &mut out);
+
+        // 7. Transmit Wi-Fi payloads strictly for confirmed forged windows
+        self.drive_wifi_transfers(now, &mut out);
+
+        out
+    }
+
+    fn handle_packet(&mut self, now: Time, pkt: OcfPacket, out: &mut Vec<Transmission<OcfPacket>>) {
+        match pkt {
+            OcfPacket::LoRaBeacon {
+                from,
+                from_u64,
+                subscribed_topics,
+                trail,
+            } => {
+                if from_u64 == self.id_u64 {
+                    return;
+                }
+                self.peer_node_ids.insert(from_u64, from);
+                let is_new = !self.active_peers.contains_key(&from_u64);
+                self.active_peers.insert(from_u64, now);
+
+                if is_new {
+                    self.session
+                        .peer_join(now, from_u64, Point2D::from_u64(from_u64));
+                }
+
+                for topic in subscribed_topics {
+                    self.active_topic_peers
+                        .entry(topic)
+                        .or_default()
+                        .insert(from_u64, Point2D::from_u64(from_u64));
+                }
+
+                // Backward-match incoming pheromone trail against current/latest Conflu
+                if let Some(anchor_conflu) = self.current_or_last_conflu() {
+                    self.graph.ingest_pheromone(&anchor_conflu, &trail);
+                }
+            }
+
+            OcfPacket::BundleAnnounce {
+                from_u64,
+                bundle_id,
+                target,
+                ..
+            } => {
+                if from_u64 == self.id_u64 || self.delivered.contains(&bundle_id) {
+                    return;
+                }
+                self.active_peers.insert(from_u64, now);
+
+                let bid = self.compute_bid_for_target(&target);
+                let reply = OcfPacket::BidReply {
+                    from: self.id.clone(),
+                    from_u64: self.id_u64,
+                    bundle_id,
+                    bid,
+                };
+                out.push(Transmission::new(now + 1, reply));
+            }
+
+            OcfPacket::BidReply {
+                from_u64,
+                bundle_id,
+                bid,
+                ..
+            } => {
+                if !self.bundles.contains_key(&bundle_id) {
+                    return;
+                }
+                self.active_peers.insert(from_u64, now);
+                self.collected_bids.entry(bundle_id).or_default().push(bid);
+            }
+
+            OcfPacket::ForgeRendezvous {
+                from_u64,
+                to_u64,
+                bundle_id,
+                ..
+            } => {
+                if to_u64 != self.id_u64 {
+                    return;
+                }
+                self.active_peers.insert(from_u64, now);
+
+                self.forged_windows.insert(
+                    bundle_id,
+                    ForgedWindow {
+                        peer_u64: from_u64,
+                        expires_at: now + self.cfg.rendezvous_ttl,
+                        wifi_ready: true,
+                    },
+                );
+                let ack = OcfPacket::ForgeAck {
+                    from: self.id.clone(),
+                    from_u64: self.id_u64,
+                    to_u64: from_u64,
+                    bundle_id,
+                };
+                out.push(Transmission::new(now + 1, ack));
+            }
+
+            OcfPacket::ForgeAck {
+                from_u64,
+                to_u64,
+                bundle_id,
+                ..
+            } => {
+                if to_u64 != self.id_u64 {
+                    return;
+                }
+                if let Some(win) = self.forged_windows.get_mut(&bundle_id) {
+                    if win.peer_u64 == from_u64 {
+                        win.wifi_ready = true;
+                    }
+                }
+            }
+
+            OcfPacket::DeliveryReceipt { bundle_id, .. } => {
+                self.delivered.insert(bundle_id);
+                self.bundles.remove(&bundle_id);
+                self.forged_windows.remove(&bundle_id);
+                self.collected_bids.remove(&bundle_id);
+            }
+
+            OcfPacket::WiFiData {
+                from_u64,
+                to_u64,
+                bundle,
+                ..
+            } => {
+                if to_u64 != self.id_u64 {
+                    return;
+                }
+                let bundle_id = bundle.id;
+                let is_final_dst = match bundle.target {
+                    BundleTarget::Node(dst) => dst == self.id_u64,
+                    BundleTarget::Topic(topic) => self.local_subscriptions.contains(&topic),
+                };
+
+                if is_final_dst {
+                    self.delivered.insert(bundle_id);
+                    self.bundles.remove(&bundle_id);
+                    out.push(Transmission::new(
+                        now + 1,
+                        OcfPacket::DeliveryReceipt {
+                            from: self.id.clone(),
+                            bundle_id,
+                        },
+                    ));
+                } else if !self.delivered.contains(&bundle_id) {
+                    self.bundles.insert(bundle_id, bundle);
+                }
+
+                self.forged_windows.remove(&bundle_id);
+                let ack = OcfPacket::WiFiDataAck {
+                    from: self.id.clone(),
+                    from_u64: self.id_u64,
+                    to_u64: from_u64,
+                    bundle_id,
+                };
+                out.push(Transmission::new(now + 1, ack));
+            }
+
+            OcfPacket::WiFiDataAck {
+                from_u64,
+                to_u64,
+                bundle_id,
+                ..
+            } => {
+                if to_u64 != self.id_u64 {
+                    return;
+                }
+                if let Some(win) = self.forged_windows.get(&bundle_id) {
+                    if win.peer_u64 == from_u64 {
+                        self.bundles.remove(&bundle_id);
+                        self.forged_windows.remove(&bundle_id);
+                        self.collected_bids.remove(&bundle_id);
+                    }
+                }
+            }
+        }
+    }
+
+    fn drive_cooperative_forging(&mut self, now: Time, out: &mut Vec<Transmission<OcfPacket>>) {
+        if self.active_peers.is_empty() {
+            return;
+        }
+
+        let bundle_ids: Vec<u64> = self.bundles.keys().copied().collect();
+
+        for bid in bundle_ids {
+            if self.delivered.contains(&bid) || self.forged_windows.contains_key(&bid) {
+                continue;
+            }
+
+            let target = self.bundles[&bid].target;
+
+            // 1. Direct delivery fast-path
+            if let Some(direct_peer) = self.find_direct_recipient(&target) {
+                self.forge_contact(now, direct_peer, bid, None, out);
+                continue;
+            }
+
+            // 2. Announce bundle over LoRa to solicit cooperative bids
+            if !self.announced_this_epoch.contains(&bid) {
+                self.announced_this_epoch.insert(bid);
+                let my_bid = self.compute_bid_for_target(&target);
+                self.collected_bids.insert(bid, vec![my_bid]);
+
+                let ann = OcfPacket::BundleAnnounce {
+                    from: self.id.clone(),
+                    from_u64: self.id_u64,
+                    bundle_id: bid,
+                    target,
+                };
+                out.push(Transmission::new(now + 1, ann));
+                continue;
+            }
+
+            // 3. Evaluate collected bids and forge Wi-Fi contact with the winning carrier
+            if let Some(bids) = self.collected_bids.get(&bid) {
+                if bids.len() >= 2 {
+                    if let Some(winner) = ConfluGraph::select_best_carrier(
+                        self.id_u64,
+                        bids,
+                        self.cfg.routing.handoff_margin,
+                    ) {
+                        if winner.score >= self.cfg.forge_threshold {
+                            if let Some(b) = self.bundles.get_mut(&bid) {
+                                b.target_conflu = winner.best_conflu;
+                            }
+                            self.forge_contact(now, winner.peer_id, bid, winner.best_conflu, out);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn drive_wifi_transfers(&mut self, now: Time, out: &mut Vec<Transmission<OcfPacket>>) {
+        for (&bid, win) in &self.forged_windows {
+            if !win.wifi_ready {
+                continue;
+            }
+            if let Some(bundle) = self.bundles.get(&bid) {
+                let pkt = OcfPacket::WiFiData {
+                    from: self.id.clone(),
+                    from_u64: self.id_u64,
+                    to_u64: win.peer_u64,
+                    bundle: bundle.clone(),
+                };
+                out.push(Transmission::new(now + 1, pkt));
+            }
+        }
+    }
+
+    fn forge_contact(
+        &mut self,
+        now: Time,
+        peer_u64: u64,
+        bundle_id: u64,
+        target_conflu: Option<ConfluKey>,
+        out: &mut Vec<Transmission<OcfPacket>>,
+    ) {
+        self.forged_windows.insert(
+            bundle_id,
+            ForgedWindow {
+                peer_u64,
+                expires_at: now + self.cfg.rendezvous_ttl,
+                wifi_ready: false,
+            },
+        );
+
+        let pkt = OcfPacket::ForgeRendezvous {
+            from: self.id.clone(),
+            from_u64: self.id_u64,
+            to_u64: peer_u64,
+            bundle_id,
+            target_conflu,
+        };
+        out.push(Transmission::new(now + 1, pkt));
+    }
+
+    fn find_direct_recipient(&self, target: &BundleTarget) -> Option<u64> {
+        match target {
+            BundleTarget::Node(dst) => {
+                if self.active_peers.contains_key(dst) {
+                    Some(*dst)
+                } else {
+                    None
+                }
+            }
+            BundleTarget::Topic(topic) => self.active_topic_peers.get(topic).and_then(|peers| {
+                peers
+                    .keys()
+                    .find(|p| self.active_peers.contains_key(p))
+                    .copied()
+            }),
+        }
+    }
+
+    fn compute_bid_for_target(&mut self, target: &BundleTarget) -> CarrierBid {
+        let active_conflu = self.current_or_last_conflu();
+        match target {
+            BundleTarget::Node(dst) => self.graph.evaluate_node_bid(
+                self.id_u64,
+                active_conflu.as_ref(),
+                &RoutingTarget::Node(*dst),
+                &self.meetings,
+                &self.cfg.routing,
+            ),
+            BundleTarget::Topic(topic) => {
+                if let Some(clique) = self.cliques.get(topic) {
+                    self.graph.evaluate_node_bid(
+                        self.id_u64,
+                        active_conflu.as_ref(),
+                        &RoutingTarget::Clique(clique),
+                        &self.meetings,
+                        &self.cfg.routing,
+                    )
+                } else {
+                    CarrierBid {
+                        peer_id: self.id_u64,
+                        score: 0.0,
+                        best_conflu: None,
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_peer_leave(&mut self, peer_u64: u64) {
+        match self.session.peer_leave(peer_u64) {
+            LeaveOutcome::PeerDeparted => {}
+            LeaveOutcome::SelfDeparted(conflu_id) | LeaveOutcome::SessionEnded(conflu_id) => {
+                self.finalize_conflu_epoch(conflu_id);
+            }
+        }
+    }
+
+    fn finalize_conflu_epoch(&mut self, conflu_id: ToroidalDist2D) {
+        if let Some(prev) = self.last_finalized_conflu {
+            self.graph.record_transition(&prev, &conflu_id, 0.5);
+        }
+        self.last_finalized_conflu = Some(conflu_id);
+        self.conflu_trail.push(conflu_id);
+        if self.conflu_trail.len() > 16 {
+            self.conflu_trail.remove(0);
+        }
+
+        let all_epoch_peers: HashSet<u64> = self
+            .active_peers
+            .keys()
+            .copied()
+            .chain(
+                self.active_topic_peers
+                    .values()
+                    .flat_map(|m| m.keys().copied()),
+            )
+            .collect();
+        for peer in all_epoch_peers {
+            self.meetings.record_meeting(peer, &conflu_id);
+        }
+
+        for (topic, peers) in self.active_topic_peers.drain() {
+            if peers.is_empty() {
+                continue;
+            }
+            let k = peers.len();
+            let pts: Vec<Point2D> = peers.values().copied().collect();
+            if let Some(sample_dist) = ToroidalDist2D::from_points(&pts, Some(self.point)) {
+                self.cliques
+                    .entry(topic)
+                    .and_modify(|c| c.observe(&sample_dist, k))
+                    .or_insert_with(|| CliqueState::new(sample_dist, k));
+            }
+        }
+
+        self.announced_this_epoch.clear();
+        self.collected_bids.clear();
+    }
+
+    fn current_or_last_conflu(&self) -> Option<ToroidalDist2D> {
+        let mut pts = vec![self.point];
+        pts.extend(self.active_peers.keys().map(|&id| Point2D::from_u64(id)));
+        if pts.len() >= 2 {
+            ToroidalDist2D::from_points(&pts, Some(self.point))
+        } else {
+            self.last_finalized_conflu
+        }
+    }
+
+    fn build_outgoing_trail(&self) -> PheromoneTrail {
+        let hops = self
+            .conflu_trail
+            .iter()
+            .map(|dist| PheromoneHop {
+                conflu: TruncatedDistId::from_dist(dist, PrecisionTier::Bits64),
+                likelihood: 0.5,
+            })
+            .collect();
+        PheromoneTrail::new(hops).truncate_by_hop_distance()
+    }
+}
