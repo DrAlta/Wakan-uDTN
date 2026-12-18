@@ -19,36 +19,30 @@ pub struct OcfBundle {
     pub created_at: Time,
     pub ttl: Time,
     pub size_bytes: usize,
-    /// Optional target Conflu hint attached by cooperative routing.
     pub target_conflu: Option<ConfluKey>,
 }
 
-/// Packets exchanged across Radio 0 (LoRa Control Plane) and Radio 1 (Wi-Fi Data Plane).
+/// Packets transmitted over the long-range, low-bandwidth Control Plane (e.g., LoRa).
 #[derive(Debug, Clone)]
-pub enum OcfPacket {
-    // --- LoRa Control Plane (Radio 0) ---
-    /// Periodic presence beacon advertising subscribed topics and recent truncated pheromone trail.
+pub enum OcfControlPlanePacket {
     LoRaBeacon {
         from: NodeId,
         from_u64: u64,
         subscribed_topics: Vec<u32>,
         trail: PheromoneTrail,
     },
-    /// Announces a bundle waiting for cooperative carrier evaluation inside the active Conflu.
     BundleAnnounce {
         from: NodeId,
         from_u64: u64,
         bundle_id: u64,
         target: BundleTarget,
     },
-    /// Peer's cooperative bid for carrying `bundle_id` toward its target Conflu/Clique.
     BidReply {
         from: NodeId,
         from_u64: u64,
         bundle_id: u64,
         bid: CarrierBid,
     },
-    /// Forges a Wi-Fi rendezvous between `from` and `to` for `bundle_id`.
     ForgeRendezvous {
         from: NodeId,
         from_u64: u64,
@@ -56,25 +50,40 @@ pub enum OcfPacket {
         bundle_id: u64,
         target_conflu: Option<ConfluKey>,
     },
-    /// Confirms Wi-Fi radio readiness to receive `bundle_id`.
     ForgeAck {
         from: NodeId,
         from_u64: u64,
         to_u64: u64,
         bundle_id: u64,
     },
-    /// LoRa delivery receipt (Despawn signal) so custodians purge delivered copies.
-    DeliveryReceipt { from: NodeId, bundle_id: u64 },
+    DeliveryReceipt {
+        from: NodeId,
+        bundle_id: u64,
+    },
+}
 
-    // --- Wi-Fi Data Plane (Radio 1) ---
-    /// Bulk bundle payload transmitted only after a contact is forged.
+impl OcfControlPlanePacket {
+    pub fn sender(&self) -> &NodeId {
+        match self {
+            Self::LoRaBeacon { from, .. }
+            | Self::BundleAnnounce { from, .. }
+            | Self::BidReply { from, .. }
+            | Self::ForgeRendezvous { from, .. }
+            | Self::ForgeAck { from, .. }
+            | Self::DeliveryReceipt { from, .. } => from,
+        }
+    }
+}
+
+/// Packets transmitted over the high-speed, on-demand Data / Mule Plane (e.g., Wi-Fi).
+#[derive(Debug, Clone)]
+pub enum OcfMulePacket {
     WiFiData {
         from: NodeId,
         from_u64: u64,
         to_u64: u64,
         bundle: OcfBundle,
     },
-    /// Wi-Fi data acknowledgment committing custody transfer (`Spaghettification` Phase 3).
     WiFiDataAck {
         from: NodeId,
         from_u64: u64,
@@ -82,17 +91,15 @@ pub enum OcfPacket {
         bundle_id: u64,
     },
 }
-impl OcfPacket {
-    /// Returns `true` if this frame travels over the short-range Wi-Fi data plane,
-    /// or `false` if it travels over the long-range LoRa control plane.
-    pub fn is_wifi(&self) -> bool {
-        matches!(
-            self,
-            OcfPacket::WiFiData { .. } | OcfPacket::WiFiDataAck { .. }
-        )
+
+impl OcfMulePacket {
+    pub fn sender(&self) -> &NodeId {
+        match self {
+            Self::WiFiData { from, .. } | Self::WiFiDataAck { from, .. } => from,
+        }
     }
 }
-/// Helper to build a distance-truncated `TruncatedDistId` for wire framing.
+
 pub fn pack_conflu_hint(key: ConfluKey, hops: usize) -> TruncatedDistId {
     key.truncate_to(PrecisionTier::for_hop_distance(hops))
 }

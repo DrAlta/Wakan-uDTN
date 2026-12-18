@@ -2,16 +2,19 @@ use std::collections::{HashMap, HashSet};
 
 use crate::wakan_sim::{NodeId, Time};
 
-use super::{BundleTarget, OcfConfig, OcfPacket, OcfRouter};
+use super::{
+    BundleTarget, OcfConfig, OcfControlPlanePacket, OcfMulePacket, OcfRouter,
+};
 
-/// Dual-radio network test harness simulating separate LoRa (control) and Wi-Fi (data)
+/// Dual-radio network test harness simulating separate LoRa (control) and Wi-Fi (mule/data)
 /// visibility graphs and packet delivery times.
 struct DualRadioSim {
     nodes: HashMap<u64, OcfRouter>,
     node_ids: HashMap<u64, NodeId>,
     lora_vis: HashMap<u64, HashSet<u64>>,
     wifi_vis: HashMap<u64, HashSet<u64>>,
-    in_flight: Vec<(Time, u64, OcfPacket)>,
+    ctrl_in_flight: Vec<(Time, u64, OcfControlPlanePacket)>,
+    mule_in_flight: Vec<(Time, u64, OcfMulePacket)>,
 }
 
 impl DualRadioSim {
@@ -21,15 +24,15 @@ impl DualRadioSim {
             node_ids: HashMap::new(),
             lora_vis: HashMap::new(),
             wifi_vis: HashMap::new(),
-            in_flight: Vec::new(),
+            ctrl_in_flight: Vec::new(),
+            mule_in_flight: Vec::new(),
         }
     }
 
     fn add_node(&mut self, id_u64: u64, cfg: OcfConfig) {
         let nid = NodeId::from(id_u64 as u32);
         self.node_ids.insert(id_u64, nid.clone());
-        self.nodes
-            .insert(id_u64, OcfRouter::new(nid, id_u64, cfg));
+        self.nodes.insert(id_u64, OcfRouter::new(nid, id_u64, cfg));
     }
 
     fn connect_lora(&mut self, a: u64, b: u64) {
@@ -64,10 +67,20 @@ impl DualRadioSim {
         let mut lora_pkts_sent = 0;
         let mut wifi_pkts_sent = 0;
 
-        let mut ready: HashMap<u64, Vec<OcfPacket>> = HashMap::new();
-        self.in_flight.retain(|(deliver_at, dst, pkt)| {
+        let mut ready_ctrl: HashMap<u64, Vec<OcfControlPlanePacket>> = HashMap::new();
+        self.ctrl_in_flight.retain(|(deliver_at, dst, pkt)| {
             if *deliver_at <= now {
-                ready.entry(*dst).or_default().push(pkt.clone());
+                ready_ctrl.entry(*dst).or_default().push(pkt.clone());
+                false
+            } else {
+                true
+            }
+        });
+
+        let mut ready_mule: HashMap<u64, Vec<OcfMulePacket>> = HashMap::new();
+        self.mule_in_flight.retain(|(deliver_at, dst, pkt)| {
+            if *deliver_at <= now {
+                ready_mule.entry(*dst).or_default().push(pkt.clone());
                 false
             } else {
                 true
@@ -76,7 +89,8 @@ impl DualRadioSim {
 
         let ids: Vec<u64> = self.nodes.keys().copied().collect();
         for id in ids {
-            let incoming = ready.remove(&id).unwrap_or_default();
+            let in_ctrl = ready_ctrl.remove(&id).unwrap_or_default();
+            let in_mule = ready_mule.remove(&id).unwrap_or_default();
             let visible_lora: HashSet<NodeId> = self
                 .lora_vis
                 .get(&id)
@@ -85,24 +99,26 @@ impl DualRadioSim {
                 .filter_map(|peer| self.node_ids.get(peer).cloned())
                 .collect();
 
-            let txs = self.nodes.get_mut(&id).unwrap().tick(now, incoming, &visible_lora);
+            let (ctrl_txs, mule_txs) =
+                self.nodes
+                    .get_mut(&id)
+                    .unwrap()
+                    .tick(now, in_ctrl, in_mule, &visible_lora);
 
-            for tx in txs {
-                let is_wifi = tx.packet.is_wifi();
-                if is_wifi {
-                    wifi_pkts_sent += 1;
-                } else {
-                    lora_pkts_sent += 1;
+            lora_pkts_sent += ctrl_txs.len();
+            wifi_pkts_sent += mule_txs.len();
+
+            let lora_peers = self.lora_vis.get(&id).cloned().unwrap_or_default();
+            for tx in ctrl_txs {
+                for peer in &lora_peers {
+                    self.ctrl_in_flight.push((tx.when, *peer, tx.packet.clone()));
                 }
+            }
 
-                let peers = if is_wifi {
-                    self.wifi_vis.get(&id).cloned().unwrap_or_default()
-                } else {
-                    self.lora_vis.get(&id).cloned().unwrap_or_default()
-                };
-
-                for peer in peers {
-                    self.in_flight.push((tx.when, peer, tx.packet.clone()));
+            let wifi_peers = self.wifi_vis.get(&id).cloned().unwrap_or_default();
+            for tx in mule_txs {
+                for peer in &wifi_peers {
+                    self.mule_in_flight.push((tx.when, *peer, tx.packet.clone()));
                 }
             }
         }
@@ -127,7 +143,7 @@ fn test_wifi_stays_asleep_during_idle_encounters() {
     let mut total_lora = 0;
     let mut total_wifi = 0;
 
-    // Nodes meet with NO bundles to route: LoRa beacons should run, Wi-Fi must stay completely off
+    // Nodes meet with NO bundles to route: LoRa beacons run, Wi-Fi stays completely off
     for t in 0..15 {
         let (lora, wifi) = sim.step(t);
         total_lora += lora;
@@ -166,12 +182,12 @@ fn test_forged_wifi_delivery_for_direct_node_and_pubsub_clique() {
     }
 
     // Node 1 creates one direct bundle for Node 2 and one pub/sub bundle for Topic 77
-    let b_node = sim
+    let _b_node = sim
         .nodes
         .get_mut(&1)
         .unwrap()
         .create_bundle(4, BundleTarget::Node(2), 1024);
-    let b_topic = sim
+    let _b_topic = sim
         .nodes
         .get_mut(&1)
         .unwrap()
@@ -188,10 +204,6 @@ fn test_forged_wifi_delivery_for_direct_node_and_pubsub_clique() {
     assert!(!sim.nodes[&1].is_wifi_awake());
     assert!(!sim.nodes[&2].is_wifi_awake());
     assert!(!sim.nodes[&3].is_wifi_awake());
-
-    // Source purged committed bundles after WiFiDataAck
-    assert!(!sim.nodes[&1].is_wifi_awake());
-    let _ = (b_node, b_topic);
 }
 
 #[test]
@@ -224,7 +236,7 @@ fn test_multihop_cooperative_bidding_and_delivery_receipt_despawn() {
     }
 
     // Phase 2 (t = 16..30): Source (1) has a bundle for Node 3 and meets Mule (2)
-    let bundle = sim
+    let _bundle = sim
         .nodes
         .get_mut(&1)
         .unwrap()
@@ -249,5 +261,5 @@ fn test_multihop_cooperative_bidding_and_delivery_receipt_despawn() {
     assert!(!sim.nodes[&1].is_wifi_awake());
     assert!(!sim.nodes[&2].is_wifi_awake());
     assert!(!sim.nodes[&3].is_wifi_awake());
-    let _ = bundle;
 }
+
