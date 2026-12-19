@@ -1,4 +1,3 @@
-
 use super::*;
 
 #[test]
@@ -140,8 +139,7 @@ fn test_conflu_session_peer_leave_vs_self_departure() {
         other => panic!("expected SelfDeparted when leaving original cluster, got {other:?}"),
     }
 
-        // New session now contains only co-traveler 5
-        assert_eq!(session.current_peer_count(), 1);
-        assert_eq!(session.historical_peer_count(), 1);
-
+    // New session now contains only co-traveler 5
+    assert_eq!(session.current_peer_count(), 1);
+    assert_eq!(session.historical_peer_count(), 1);
 }

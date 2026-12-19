@@ -26,8 +26,8 @@ pub enum LeaveOutcome {
     SessionEnded(ToroidalDist2D),
 }
 
-/// Tracks active and historical peers with a self-calibrating sliding-window `newbies`
-/// debounce buffer (zero manual timeout configuration required).
+/// Tracks active and historical peers with a self-calibrating Welford `newbies`
+/// debounce window (zero manual timeout constants required).
 #[derive(Debug, Clone)]
 pub struct ConfluSession {
     self_point: Point2D,
@@ -35,117 +35,138 @@ pub struct ConfluSession {
     oldbies: HashMap<u64, Point2D>,
     /// All unique members seen during the current Conflu epoch (for leave detection).
     history: HashMap<u64, Point2D>,
-    /// Newly arrived peers waiting for the adaptive arrival window to settle.
+    /// Newly arrived peers in the active arrival wave.
     newbies: HashMap<u64, Point2D>,
     /// Estimated total size of the current Conflu / travel party.
     est_size: f64,
 
-    // --- Self-calibrating arrival window state ---
-    min_newbies_for_timeout: usize,
-    timeout_multiplier: f64,
+    // --- Welford online inter-arrival statistics (seeded with count = 1 so mean + 1 SD == beacon_interval) ---
+    heartbeat_interval: f64,
     last_join_time: Option<u64>,
-    wave_delta_sum: u64,
-    wave_delta_count: u64,
-    baseline_delta: Option<f64>,
+    delta_count: u64,
+    delta_mean: f64,
+    delta_m2: f64,
 
-    /// Likelihood threshold for departure and new-Conflu detection.
+    /// Outcome produced if a late `peer_join` flushed an expired wave before `tick()`.
+    deferred_outcome: Option<SettleOutcome>,
+
+    /// Likelihood cutoff for Conflu departure & arrival splits.
     departure_threshold: f64,
 }
 
 impl ConfluSession {
-    pub fn new(
-        self_point: Point2D,
-        min_newbies_for_timeout: usize,
-        departure_threshold: f64,
-    ) -> Self {
+    /// Creates a zero-config `ConfluSession` where Welford's state starts with `count = 1`
+    /// such that `mean + 1 SD == beacon_interval`.
+    pub fn new(self_point: Point2D, beacon_interval: u64, departure_threshold: f64) -> Self {
+        let hb = (beacon_interval.max(1)) as f64;
+        let init_mean = 0.5 * hb;
+        let init_sd = 0.5 * hb;
+
         Self {
             self_point,
             oldbies: HashMap::new(),
             history: HashMap::new(),
             newbies: HashMap::new(),
             est_size: 1.0,
-            min_newbies_for_timeout: min_newbies_for_timeout.max(2),
-            timeout_multiplier: 2.5,
+            heartbeat_interval: hb,
             last_join_time: None,
-            wave_delta_sum: 0,
-            wave_delta_count: 0,
-            baseline_delta: None,
+            delta_count: 1,
+            delta_mean: init_mean,
+            delta_m2: init_sd * init_sd,
+            deferred_outcome: None,
             departure_threshold: departure_threshold.clamp(1e-4, 0.99),
         }
     }
 
-    /// Records a peer joining at `now`, updating the wave's average inter-arrival interval.
+    /// Returns `(mean, sd)` directly from Welford's state (always available since `delta_count >= 1`).
+    #[inline]
+    pub fn arrival_distribution(&self) -> (f64, f64) {
+        let sd = if self.delta_count <= 1 {
+            self.delta_m2.sqrt()
+        } else {
+            (self.delta_m2 / (self.delta_count - 1) as f64)
+                .sqrt()
+                .max(0.25 * self.delta_mean)
+                .max(1.0)
+        };
+        (self.delta_mean, sd)
+    }
+
+    /// Returns `true` if `dt` is within 1 standard deviation above the mean (`dt <= mean + sd`).
+    #[inline]
+    fn within_one_sd(dt: f64, mean: f64, sd: f64) -> bool {
+        dt <= mean + sd
+    }
+
     pub fn peer_join(&mut self, now: u64, peer_id: u64, peer_point: Point2D) {
         if self.oldbies.contains_key(&peer_id) || self.newbies.contains_key(&peer_id) {
             return;
         }
 
         if let Some(prev_t) = self.last_join_time {
-            let dt = now.saturating_sub(prev_t);
-            self.wave_delta_sum = self.wave_delta_sum.saturating_add(dt);
-            self.wave_delta_count += 1;
+            let dt = now.saturating_sub(prev_t) as f64;
+            let (mean, sd) = self.arrival_distribution();
+
+            if !Self::within_one_sd(dt, mean, sd) {
+                let outcome = self.flush_settled_newbies();
+                if matches!(outcome, SettleOutcome::EnteredNewConflu(_)) {
+                    self.deferred_outcome = Some(outcome);
+                }
+                self.reset_wave_stats();
+            }
+        }
+
+        if let Some(prev_t) = self.last_join_time {
+            let dt = now.saturating_sub(prev_t) as f64;
+            self.delta_count += 1;
+            let d1 = dt - self.delta_mean;
+            self.delta_mean += d1 / (self.delta_count as f64);
+            let d2 = dt - self.delta_mean;
+            self.delta_m2 += d1 * d2;
         }
 
         self.newbies.insert(peer_id, peer_point);
         self.last_join_time = Some(now);
     }
 
-    /// Computes the active adaptive timeout for the current `newbies` wave,
-    /// or returns `None` if fewer than `N` newbies have arrived so far.
-    pub fn current_adaptive_timeout(&self) -> Option<u64> {
-        if self.newbies.len() < self.min_newbies_for_timeout {
-            return None;
+    pub fn tick(&mut self, now: u64) -> SettleOutcome {
+        if let Some(outcome) = self.deferred_outcome.take() {
+            return outcome;
         }
 
-        let wave_avg = if self.wave_delta_count > 0 {
-            (self.wave_delta_sum as f64) / (self.wave_delta_count as f64)
+        let Some(last_t) = self.last_join_time else {
+            return SettleOutcome::NoChange;
+        };
+        if self.newbies.is_empty() {
+            return SettleOutcome::NoChange;
+        }
+
+        let (mean, sd) = self.arrival_distribution();
+        let silence_dt = now.saturating_sub(last_t) as f64;
+
+        if !Self::within_one_sd(silence_dt, mean, sd) {
+            let outcome = self.flush_settled_newbies();
+            self.reset_wave_stats();
+            outcome
         } else {
-            0.0
-        };
-
-        let effective_avg = match self.baseline_delta {
-            Some(prev) => 0.7 * wave_avg + 0.3 * prev,
-            None => wave_avg,
-        };
-
-        Some((effective_avg * self.timeout_multiplier).ceil().max(1.0) as u64)
+            SettleOutcome::NoChange
+        }
     }
 
-    /// Evaluates settled `newbies` once `now - last_join_time >= current_adaptive_timeout()`.
-    pub fn tick(&mut self, now: u64) -> SettleOutcome {
-        let Some(t) = self.last_join_time else {
-            return SettleOutcome::NoChange;
-        };
-        let Some(to) = self.current_adaptive_timeout() else {
-            return SettleOutcome::NoChange;
-        };
-        if now.saturating_sub(t) < to {
-            return SettleOutcome::NoChange;
-        }
-
-        if self.wave_delta_count > 0 {
-            let wave_avg = (self.wave_delta_sum as f64) / (self.wave_delta_count as f64);
-            self.baseline_delta = Some(match self.baseline_delta {
-                Some(prev) => 0.5 * prev + 0.5 * wave_avg,
-                None => wave_avg,
-            });
-        }
-
+    fn reset_wave_stats(&mut self) {
+        let init_mean = 0.5 * self.heartbeat_interval;
+        let init_sd = 0.5 * self.heartbeat_interval;
         self.last_join_time = None;
-        self.wave_delta_sum = 0;
-        self.wave_delta_count = 0;
-
-        self.flush_settled_newbies()
+        self.delta_count = 1;
+        self.delta_mean = init_mean;
+        self.delta_m2 = init_sd * init_sd;
     }
 
     /// Handles a peer disconnecting and checks whether the local node left the `Conflu`.
     pub fn peer_leave(&mut self, peer_id: u64) -> LeaveOutcome {
-        // If they left before the newbies window settled, remove silently
         if self.newbies.remove(&peer_id).is_some() {
             if self.newbies.is_empty() {
-                self.last_join_time = None;
-                self.wave_delta_sum = 0;
-                self.wave_delta_count = 0;
+                self.reset_wave_stats();
             }
             return LeaveOutcome::PeerDeparted;
         }
@@ -160,13 +181,10 @@ impl ConfluSession {
 
         if self.oldbies.is_empty() {
             if !self.newbies.is_empty() {
-                // Co-traveler(s) joined as we left the old Conflu: promote them to the new session
                 self.oldbies = std::mem::take(&mut self.newbies);
                 self.history = self.oldbies.clone();
                 self.est_size = (self.oldbies.len() + 1) as f64;
-                self.last_join_time = None;
-                self.wave_delta_sum = 0;
-                self.wave_delta_count = 0;
+                self.reset_wave_stats();
                 return match hist_dist {
                     Some(id) => LeaveOutcome::SelfDeparted(id),
                     None => LeaveOutcome::PeerDeparted,
@@ -313,9 +331,16 @@ impl CliqueState {
         let updated_cap = (2.0 * self.est_size).max(2.0);
         self.dist.merge_sample(sample, k, updated_cap);
     }
+
+    /// Predicts how many subscribers of this clique are likely present in `candidate_conflu`.
+    ///
+    /// Measures what fraction of this clique's footprint falls inside `candidate_conflu`
+    /// (`candidate_conflu.member_capture_probability(&self.dist)`), accounting for both
+    /// spatial overlap and center alignment even when `candidate_conflu` is a larger crowd
+    /// containing non-subscriber bystanders.
     pub fn expected_members_in(&self, candidate_conflu: &ToroidalDist2D) -> f64 {
-        let likelihood = self.dist.sample_likelihood(candidate_conflu);
-        let cover = self.dist.member_capture_probability(candidate_conflu);
-        self.est_size * cover * likelihood.sqrt()
+        let capture = candidate_conflu.member_capture_probability(&self.dist);
+        let overlap = self.dist.similarity(candidate_conflu);
+        self.est_size * capture * overlap.sqrt()
     }
 }

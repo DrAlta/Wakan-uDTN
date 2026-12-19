@@ -1,6 +1,12 @@
 use std::rc::Rc;
 
-use crate::{wakan::{modules::ocf::OcfConfig, wireless_nodes::{OcfControlPlanePacket, OcfMulePacket, OcfNode}}, wakan_sim::{NodeId, Radio, WirelessNode}};
+use crate::{
+    wakan::{
+        modules::ocf::OcfConfig,
+        wireless_nodes::{OcfControlPlanePacket, OcfMulePacket, OcfNode},
+    },
+    wakan_sim::{NodeId, Radio, WirelessNode},
+};
 
 #[test]
 fn test_ocf_sim_node_generic_radio_traits() {

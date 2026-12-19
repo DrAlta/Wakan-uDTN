@@ -1,39 +1,44 @@
-use crate::wakan_sim::NodeId;
+use crate::{
+    wakan::modules::prophet::{BundleOfferEntry, BundleResponseEntry, ErrorCode, HelloFlag},
+    wakan_sim::NodeId,
+};
 
 use super::{Bundle, BundleId};
-
 #[derive(Debug, Clone)]
 pub enum ProphetPacket {
     Hello {
         from: NodeId,
         version: u8,
+        flag: HelloFlag,
+        timer: u8, // RFC 6693 Hello timer in 100ms units
     },
     RibDict {
         from: NodeId,
-        // For simplicity, we just send NodeId list as "dictionary"
         dict: Vec<NodeId>,
     },
     Rib {
         from: NodeId,
-        // (index in dict, predictability)
         entries: Vec<(u16, f64)>,
     },
     BundleOffer {
         from: NodeId,
-        // bundle ids being offered
-        bundles: Vec<BundleId>,
+        offers: Vec<BundleOfferEntry>,
     },
     BundleResponse {
         from: NodeId,
-        // which bundles we accept
-        accepted: Vec<BundleId>,
+        responses: Vec<BundleResponseEntry>,
     },
     Data {
         from: NodeId,
         bundle: Bundle,
     },
+    DataAck {
+        from: NodeId,
+        bundle_id: BundleId,
+        success: bool,
+    },
     Error {
         from: NodeId,
-        code: u16,
+        code: ErrorCode,
     },
 }

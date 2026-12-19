@@ -156,8 +156,7 @@ impl ConfluGraph {
         let penalty = cfg.non_spt_penalty.clamp(0.0, 1.0);
 
         // Process nodes in descending order of initial SPT reachability
-        let mut order: Vec<(ConfluKey, f64)> =
-            init_val.iter().map(|(&k, &v)| (k, v)).collect();
+        let mut order: Vec<(ConfluKey, f64)> = init_val.iter().map(|(&k, &v)| (k, v)).collect();
         order.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal));
 
         for iter in 0..cfg.bp_iterations {
@@ -272,8 +271,8 @@ impl ConfluGraph {
             .unwrap_or(0.0);
 
         bids.iter()
-.filter(|b| b.peer_id != holder_id && b.score > holder_score + handoff_margin)
-.max_by(|a, b| a.score.partial_cmp(&b.score).unwrap_or(Ordering::Equal))
-.copied()
-}
+            .filter(|b| b.peer_id != holder_id && b.score > holder_score + handoff_margin)
+            .max_by(|a, b| a.score.partial_cmp(&b.score).unwrap_or(Ordering::Equal))
+            .copied()
+    }
 }

@@ -1,13 +1,14 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::wakan::modules::ocf::{BundleTarget, OcfBundle, OcfConfig, OcfControlPlanePacket, OcfMulePacket};
+use crate::wakan::modules::ocf::{
+    BundleTarget, OcfBundle, OcfConfig, OcfControlPlanePacket, OcfMulePacket,
+};
 use crate::wakan::modules::toroidal_dist_id::{
     CarrierBid, CliqueState, ConfluGraph, ConfluKey, ConfluSession, LeaveOutcome, MeetingCounts,
     PheromoneHop, PheromoneTrail, Point2D, PrecisionTier, RoutingTarget, SettleOutcome,
     ToroidalDist2D, TruncatedDistId,
 };
 use crate::wakan_sim::{NodeId, Time, Transmission};
-
 
 /// Tracks an active Wi-Fi contact forged over the LoRa control plane.
 #[derive(Debug, Clone)]
@@ -57,6 +58,7 @@ pub struct OcfRouter {
 
     // Timers
     next_beacon: Time,
+    next_evaporate: Time,
 }
 
 impl OcfRouter {
@@ -66,11 +68,7 @@ impl OcfRouter {
             id,
             id_u64,
             point,
-            session: ConfluSession::new(
-                point,
-                cfg.min_newbies_for_timeout,
-                cfg.departure_threshold,
-            ),
+            session: ConfluSession::new(point, cfg.beacon_interval, cfg.departure_threshold),
             last_finalized_conflu: None,
             conflu_trail: Vec::new(),
             cliques: HashMap::new(),
@@ -87,6 +85,7 @@ impl OcfRouter {
             announced_this_epoch: HashSet::new(),
             forged_windows: HashMap::new(),
             next_beacon: 0,
+            next_evaporate: cfg.evaporate_interval,
             cfg,
         }
     }
@@ -180,6 +179,13 @@ impl OcfRouter {
             self.finalize_conflu_epoch(transit_id);
         }
 
+        // 4b. Periodically evaporate stale pheromone edges in ConfluGraph
+        if now >= self.next_evaporate {
+            self.graph
+                .evaporate(self.cfg.graph_decay_factor, self.cfg.min_edge_weight);
+            self.next_evaporate = now + self.cfg.evaporate_interval;
+        }
+
         // 5. Emit periodic Control Plane beacon
         if now >= self.next_beacon {
             let beacon = OcfControlPlanePacket::LoRaBeacon {
@@ -200,8 +206,6 @@ impl OcfRouter {
 
         (ctrl_out, mule_out)
     }
-
-
 
     fn find_direct_recipient(&self, target: &BundleTarget) -> Option<u64> {
         match target {
@@ -261,6 +265,16 @@ impl OcfRouter {
     }
 
     fn finalize_conflu_epoch(&mut self, conflu_id: ToroidalDist2D) {
+        println!(
+            "[node {}] finalize_conflu_epoch: conflu=({:.3}, {:.3}) sd=({:.3}, {:.3}), topics={:?}",
+            self.id_u64,
+            conflu_id.mean.0,
+            conflu_id.mean.1,
+            conflu_id.sd.0,
+            conflu_id.sd.1,
+            self.active_topic_peers.keys().collect::<Vec<_>>()
+        );
+
         if let Some(prev) = self.last_finalized_conflu {
             self.graph.record_transition(&prev, &conflu_id, 0.5);
         }
@@ -270,7 +284,7 @@ impl OcfRouter {
             self.conflu_trail.remove(0);
         }
 
-        let all_epoch_peers: HashSet<u64> = self
+        let mut all_epoch_peers: HashSet<u64> = self
             .active_peers
             .keys()
             .copied()
@@ -280,6 +294,7 @@ impl OcfRouter {
                     .flat_map(|m| m.keys().copied()),
             )
             .collect();
+        all_epoch_peers.insert(self.id_u64);
         for peer in all_epoch_peers {
             self.meetings.record_meeting(peer, &conflu_id);
         }
@@ -323,6 +338,90 @@ impl OcfRouter {
             .collect();
         PheromoneTrail::new(hops).truncate_by_hop_distance()
     }
+    /// Scores every hop in a peer's incoming `LoRaBeacon` pheromone trail against all
+    /// held `BundleTarget::Topic` bundles, proactively forging a Wi-Fi contact if the
+    /// peer's trajectory intersects a matching subscriber `CliqueState`.
+    fn evaluate_beacon_trail_for_topics(
+        &mut self,
+        now: Time,
+        peer_u64: u64,
+        trail: &PheromoneTrail,
+        ctrl_out: &mut Vec<Transmission<OcfControlPlanePacket>>,
+    ) {
+        println!(
+            "[node {} @ t={}] eval beacon from peer {}: trail_hops={}, held_bundles={}, known_cliques={:?}",
+            self.id_u64,
+            now,
+            peer_u64,
+            trail.hops.len(),
+            self.bundles.len(),
+            self.cliques.keys().collect::<Vec<_>>()
+        );
+
+        if trail.hops.is_empty() || self.bundles.is_empty() {
+            return;
+        }
+
+        // Pre-rehydrate all hops in the incoming beacon trail once
+        let trail_conflus: Vec<(ConfluKey, ToroidalDist2D, f64)> = trail
+            .hops
+            .iter()
+            .map(|hop| {
+                let dist = hop.conflu.rehydrate();
+                let key = self.graph.resolve_or_insert_key(&dist);
+                (key, dist, hop.likelihood)
+            })
+            .collect();
+
+        // Collect candidate topic bundles not yet delivered or currently in a forged window
+        let candidate_bundles: Vec<(u64, u32)> = self
+            .bundles
+            .iter()
+            .filter_map(|(&bid, b)| {
+                if self.delivered.contains(&bid) || self.forged_windows.contains_key(&bid) {
+                    return None;
+                }
+                match b.target {
+                    BundleTarget::Topic(topic) => Some((bid, topic)),
+                    BundleTarget::Node(_) => None,
+                }
+            })
+            .collect();
+
+        for (bid, topic) in candidate_bundles {
+            let Some(clique) = self.cliques.get(&topic) else {
+                continue;
+            };
+
+            // Find the hop along the peer's trail with the highest expected clique reach
+            let best_hop = trail_conflus
+                .iter()
+                .map(|&(key, ref dist, hop_likelihood)| {
+                    let expected = clique.expected_members_in(dist) * hop_likelihood;
+                    (key, expected)
+                })
+                .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+
+            if let Some((best_conflu_key, expected_members)) = best_hop {
+                println!(
+                    "[node {} @ t={}] bundle={} topic={}: expected_members={:.4} (threshold={:.4})",
+                    self.id_u64,
+                    now,
+                    bid,
+                    topic,
+                    expected_members,
+                    self.cfg.min_expected_clique_members
+                );
+                if expected_members >= self.cfg.min_expected_clique_members {
+                    if let Some(bundle) = self.bundles.get_mut(&bid) {
+                        bundle.target_conflu = Some(best_conflu_key);
+                    }
+                    self.forge_contact(now, peer_u64, bid, Some(best_conflu_key), ctrl_out);
+                }
+            }
+        }
+    }
+
     fn handle_control_packet(
         &mut self,
         now: Time,
@@ -358,6 +457,7 @@ impl OcfRouter {
                 // Backward-match incoming pheromone trail against current/latest Conflu
                 if let Some(anchor_conflu) = self.current_or_last_conflu() {
                     self.graph.ingest_pheromone(&anchor_conflu, &trail);
+                    self.evaluate_beacon_trail_for_topics(now, from_u64, &trail, ctrl_out);
                 }
             }
 
@@ -628,5 +728,4 @@ impl OcfRouter {
         };
         ctrl_out.push(Transmission::new(now + 1, pkt));
     }
-
 }

@@ -2,9 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::wakan_sim::{NodeId, Time};
 
-use super::{
-    BundleTarget, OcfConfig, OcfControlPlanePacket, OcfMulePacket, OcfRouter,
-};
+use super::{BundleTarget, OcfConfig, OcfControlPlanePacket, OcfMulePacket, OcfRouter};
 
 /// Dual-radio network test harness simulating separate LoRa (control) and Wi-Fi (mule/data)
 /// visibility graphs and packet delivery times.
@@ -111,14 +109,16 @@ impl DualRadioSim {
             let lora_peers = self.lora_vis.get(&id).cloned().unwrap_or_default();
             for tx in ctrl_txs {
                 for peer in &lora_peers {
-                    self.ctrl_in_flight.push((tx.when, *peer, tx.packet.clone()));
+                    self.ctrl_in_flight
+                        .push((tx.when, *peer, tx.packet.clone()));
                 }
             }
 
             let wifi_peers = self.wifi_vis.get(&id).cloned().unwrap_or_default();
             for tx in mule_txs {
                 for peer in &wifi_peers {
-                    self.mule_in_flight.push((tx.when, *peer, tx.packet.clone()));
+                    self.mule_in_flight
+                        .push((tx.when, *peer, tx.packet.clone()));
                 }
             }
         }
@@ -263,3 +263,70 @@ fn test_multihop_cooperative_bidding_and_delivery_receipt_despawn() {
     assert!(!sim.nodes[&3].is_wifi_awake());
 }
 
+#[test]
+fn test_proactive_contact_forging_from_lora_beacon_trail() {
+    let mut sim = DualRadioSim::new();
+    let cfg = OcfConfig {
+        beacon_interval: 2,
+        link_timeout: 4,
+        min_expected_clique_members: 0.04,
+        ..Default::default()
+    };
+
+    // Node 1 (Source), Node 2 (Mule), Nodes 3 & 4 (Topic 99 Subscribers)
+    sim.add_node(1, cfg.clone());
+    sim.add_node(2, cfg.clone());
+    sim.add_node(3, cfg.clone());
+    sim.add_node(4, cfg);
+    sim.nodes.get_mut(&3).unwrap().subscribe(99);
+    sim.nodes.get_mut(&4).unwrap().subscribe(99);
+
+    // Phase 1 (t = 0..12): Source (1) meets Subscribers (3, 4), settles Conflu, then departs
+    sim.connect_lora(1, 3);
+    sim.connect_lora(1, 4);
+    sim.connect_lora(3, 4);
+    for t in 0..6 {
+        sim.step(t);
+    }
+    sim.disconnect_lora(1, 3);
+    sim.disconnect_lora(1, 4);
+    for t in 6..12 {
+        sim.step(t);
+    }
+
+    // Phase 2 (t = 12..24): Mule (2) visits Subscribers (3, 4), settles Conflu, then departs
+    sim.connect_lora(2, 3);
+    sim.connect_lora(2, 4);
+    for t in 12..18 {
+        sim.step(t);
+    }
+    sim.disconnect_lora(2, 3);
+    sim.disconnect_lora(2, 4);
+    for t in 18..24 {
+        sim.step(t);
+    }
+
+    // Phase 3 (t = 24..34): Source (1) creates a Topic 99 bundle and encounters Mule (2).
+    // Mule's LoRaBeacon trail matches Topic 99's CliqueState -> Source proactively forges Wi-Fi!
+    let _topic_bundle =
+        sim.nodes
+            .get_mut(&1)
+            .unwrap()
+            .create_bundle(24, BundleTarget::Topic(99), 2048);
+
+    sim.connect_lora(1, 2);
+    sim.connect_wifi(1, 2);
+
+    let mut wifi_frames = 0;
+    for t in 24..34 {
+        let (_, wifi) = sim.step(t);
+        wifi_frames += wifi;
+    }
+
+    assert!(
+        wifi_frames >= 2,
+        "expected proactive Wi-Fi transfer triggered by Mule's LoRaBeacon trail"
+    );
+    assert!(!sim.nodes[&1].is_wifi_awake());
+    assert!(!sim.nodes[&2].is_wifi_awake());
+}

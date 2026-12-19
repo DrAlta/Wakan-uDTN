@@ -7,24 +7,40 @@ use super::{BundleId, NeighborPhase};
 #[derive(Debug, Clone)]
 pub struct NeighborState {
     pub phase: NeighborPhase,
-    pub last_hello: Time,
+    pub encounter_recorded: bool,
+    pub last_hello: Option<Time>,
     pub last_contact: Time,
-    // dictionary and rib as seen from neighbor
+    pub peer_timer: Time, // Advertised Hello timer from neighbor
     pub rib_dict: Vec<NodeId>,
     pub rib: HashMap<NodeId, f64>,
-    // bundles we know neighbor has accepted
+    pub rib_received: bool,
+    pub pending_offers: HashSet<BundleId>,
     pub accepted_bundles: HashSet<BundleId>,
 }
 
 impl NeighborState {
     pub fn new() -> Self {
         Self {
-            phase: NeighborPhase::Idle,
-            last_hello: 0,
+            phase: NeighborPhase::Down,
+            encounter_recorded: false,
+            last_hello: None,
             last_contact: 0,
+            peer_timer: 0,
             rib_dict: Vec::new(),
             rib: HashMap::new(),
+            rib_received: false,
+            pending_offers: HashSet::new(),
             accepted_bundles: HashSet::new(),
         }
+    }
+
+    pub fn reset(&mut self) {
+        self.phase = NeighborPhase::Down;
+        self.encounter_recorded = false;
+        self.rib_dict.clear();
+        self.rib.clear();
+        self.rib_received = false;
+        self.pending_offers.clear();
+        self.accepted_bundles.clear();
     }
 }
