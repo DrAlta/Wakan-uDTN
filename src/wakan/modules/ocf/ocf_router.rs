@@ -340,7 +340,7 @@ impl OcfRouter {
     }
     /// Scores every hop in a peer's incoming `LoRaBeacon` pheromone trail against all
     /// held `BundleTarget::Topic` bundles, proactively forging a Wi-Fi contact if the
-    /// peer's trajectory intersects a matching subscriber `CliqueState`.
+    /// probability of reaching *at least one* subscriber to seed gossip meets `forge_threshold`.
     fn evaluate_beacon_trail_for_topics(
         &mut self,
         now: Time,
@@ -348,16 +348,6 @@ impl OcfRouter {
         trail: &PheromoneTrail,
         ctrl_out: &mut Vec<Transmission<OcfControlPlanePacket>>,
     ) {
-        println!(
-            "[node {} @ t={}] eval beacon from peer {}: trail_hops={}, held_bundles={}, known_cliques={:?}",
-            self.id_u64,
-            now,
-            peer_u64,
-            trail.hops.len(),
-            self.bundles.len(),
-            self.cliques.keys().collect::<Vec<_>>()
-        );
-
         if trail.hops.is_empty() || self.bundles.is_empty() {
             return;
         }
@@ -393,26 +383,17 @@ impl OcfRouter {
                 continue;
             };
 
-            // Find the hop along the peer's trail with the highest expected clique reach
+            // Find the hop along the peer's trail with the highest probability of reaching >= 1 subscriber
             let best_hop = trail_conflus
                 .iter()
                 .map(|&(key, ref dist, hop_likelihood)| {
-                    let expected = clique.expected_members_in(dist) * hop_likelihood;
-                    (key, expected)
+                    let prob_one = clique.prob_at_least_one_in(dist, hop_likelihood);
+                    (key, prob_one)
                 })
                 .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
 
-            if let Some((best_conflu_key, expected_members)) = best_hop {
-                println!(
-                    "[node {} @ t={}] bundle={} topic={}: expected_members={:.4} (threshold={:.4})",
-                    self.id_u64,
-                    now,
-                    bid,
-                    topic,
-                    expected_members,
-                    self.cfg.min_expected_clique_members
-                );
-                if expected_members >= self.cfg.min_expected_clique_members {
+            if let Some((best_conflu_key, prob_one)) = best_hop {
+                if prob_one >= self.cfg.forge_threshold {
                     if let Some(bundle) = self.bundles.get_mut(&bid) {
                         bundle.target_conflu = Some(best_conflu_key);
                     }

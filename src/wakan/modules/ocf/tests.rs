@@ -269,7 +269,7 @@ fn test_proactive_contact_forging_from_lora_beacon_trail() {
     let cfg = OcfConfig {
         beacon_interval: 2,
         link_timeout: 4,
-        min_expected_clique_members: 0.04,
+        forge_threshold: 0.04,
         ..Default::default()
     };
 
@@ -278,6 +278,7 @@ fn test_proactive_contact_forging_from_lora_beacon_trail() {
     sim.add_node(2, cfg.clone());
     sim.add_node(3, cfg.clone());
     sim.add_node(4, cfg);
+
     sim.nodes.get_mut(&3).unwrap().subscribe(99);
     sim.nodes.get_mut(&4).unwrap().subscribe(99);
 
@@ -290,6 +291,7 @@ fn test_proactive_contact_forging_from_lora_beacon_trail() {
     }
     sim.disconnect_lora(1, 3);
     sim.disconnect_lora(1, 4);
+    sim.disconnect_lora(3, 4);
     for t in 6..12 {
         sim.step(t);
     }
@@ -297,17 +299,19 @@ fn test_proactive_contact_forging_from_lora_beacon_trail() {
     // Phase 2 (t = 12..24): Mule (2) visits Subscribers (3, 4), settles Conflu, then departs
     sim.connect_lora(2, 3);
     sim.connect_lora(2, 4);
+    sim.connect_lora(3, 4);
     for t in 12..18 {
         sim.step(t);
     }
     sim.disconnect_lora(2, 3);
     sim.disconnect_lora(2, 4);
+    sim.disconnect_lora(3, 4);
     for t in 18..24 {
         sim.step(t);
     }
 
     // Phase 3 (t = 24..34): Source (1) creates a Topic 99 bundle and encounters Mule (2).
-    // Mule's LoRaBeacon trail matches Topic 99's CliqueState -> Source proactively forges Wi-Fi!
+    // Mule's LoRaBeacon trail yields P(>= 1 subscriber) >= forge_threshold -> Source proactively forges Wi-Fi!
     let _topic_bundle =
         sim.nodes
             .get_mut(&1)
@@ -325,7 +329,7 @@ fn test_proactive_contact_forging_from_lora_beacon_trail() {
 
     assert!(
         wifi_frames >= 2,
-        "expected proactive Wi-Fi transfer triggered by Mule's LoRaBeacon trail"
+        "expected proactive Wi-Fi transfer triggered by P(>= 1 subscriber) on Mule's LoRaBeacon trail"
     );
     assert!(!sim.nodes[&1].is_wifi_awake());
     assert!(!sim.nodes[&2].is_wifi_awake());

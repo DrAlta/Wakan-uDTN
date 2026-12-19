@@ -343,4 +343,16 @@ impl CliqueState {
         let overlap = self.dist.similarity(candidate_conflu);
         self.est_size * capture * overlap.sqrt()
     }
+    /// Probability in `[0.0, 1.0]` that *at least one* subscriber of this clique is present
+    /// in `candidate_conflu` (enough to seed gossip across the rest of the clique).
+    pub fn prob_at_least_one_in(
+        &self,
+        candidate_conflu: &ToroidalDist2D,
+        path_likelihood: f64,
+    ) -> f64 {
+        let capture = candidate_conflu.member_capture_probability(&self.dist);
+        let overlap = self.dist.similarity(candidate_conflu);
+        let p_single = (capture * overlap.sqrt() * path_likelihood).clamp(0.0, 1.0);
+        1.0 - (1.0 - p_single).powf(self.est_size.max(1.0))
+    }
 }

@@ -25,9 +25,6 @@ pub struct OcfConfig {
     pub default_ttl: Time,
     /// SPT + Belief Propagation routing parameters.
     pub routing: RoutingConfig,
-    /// Minimum expected clique subscribers along a peer's LoRa pheromone trail
-    /// to proactively forge a Wi-Fi contact for a topic bundle.
-    pub min_expected_clique_members: f64,
     /// Interval between periodic `ConfluGraph` pheromone evaporation sweeps.
     pub evaporate_interval: Time,
     /// Multiplicative decay factor applied to `ConfluGraph` edges each sweep.
@@ -50,7 +47,6 @@ impl Default for OcfConfig {
             rendezvous_ttl: 15,
             default_ttl: 3600,
             routing: RoutingConfig::default(),
-            min_expected_clique_members: 0.15,
             evaporate_interval: 60,
             graph_decay_factor: 0.9,
             min_edge_weight: 0.02,
