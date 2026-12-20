@@ -2,11 +2,16 @@
 pub mod approach;
 #[cfg(feature = "beacon_throttling")]
 pub mod beacon_throttling;
+#[cfg(feature = "conflu")]
+pub mod conflu;
+#[cfg(feature = "frac_min_hash")]
+pub mod frac_min_hash;
 #[cfg(feature = "inoculated_tree")]
 pub mod inoculated_tree;
 #[cfg(feature = "lahar_routing")]
 pub mod lahar_routing;
+#[cfg(feature = "ocf")]
 pub mod ocf;
 #[cfg(feature = "prophet")]
 pub mod prophet;
-pub mod toroidal_dist_id;
+//pub mod toroidal_dist_id;

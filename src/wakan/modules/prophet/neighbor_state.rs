@@ -14,6 +14,7 @@ pub struct NeighborState {
     pub rib_dict: Vec<NodeId>,
     pub rib: HashMap<NodeId, f64>,
     pub rib_received: bool,
+    pub next_rib: Time,
     pub pending_offers: HashSet<BundleId>,
     pub accepted_bundles: HashSet<BundleId>,
 }
@@ -29,6 +30,7 @@ impl NeighborState {
             rib_dict: Vec::new(),
             rib: HashMap::new(),
             rib_received: false,
+            next_rib: 0,
             pending_offers: HashSet::new(),
             accepted_bundles: HashSet::new(),
         }
@@ -40,6 +42,7 @@ impl NeighborState {
         self.rib_dict.clear();
         self.rib.clear();
         self.rib_received = false;
+        self.next_rib = 0;
         self.pending_offers.clear();
         self.accepted_bundles.clear();
     }

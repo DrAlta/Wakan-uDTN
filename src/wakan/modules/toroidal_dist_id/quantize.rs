@@ -39,7 +39,6 @@ impl PrecisionTier {
         }
     }
 }
-
 /// A quantized `ToroidalDist2D` packed at 64, 48, 32, or 16 bits.
 ///
 /// Each component is stored as a `u16` right-aligned to `tier.bits_per_component()` bits.

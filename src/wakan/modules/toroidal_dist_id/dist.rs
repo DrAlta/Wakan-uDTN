@@ -7,7 +7,7 @@ pub const MIN_SD: f64 = 1e-4;
 /// Used to normalize $\sigma$ into $[0.0, 1.0]$ for fixed-point bit quantization.
 pub const MAX_TOROIDAL_SD: f64 = 0.5;
 
-/// A deterministic coordinate on the repeating 2D unit plane $[0.0, 1.0) \times [0.0, 1.0)$.
+// A deterministic coordinate on the repeating 2D unit plane $[0.0, 1.0) \times [0.0, 1.0)$.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Point2D {
     pub x: f64,
@@ -43,28 +43,6 @@ impl Point2D {
         }
     }
 }
-
-/// Shortest signed displacement from `center` to `val` on a repeating $[0.0, 1.0)$ axis.
-///
-/// Re-centers the periodic axis on `center`, returning a value in $[-0.5, 0.5)$.
-#[inline]
-pub fn wrapped_diff(val: f64, center: f64) -> f64 {
-    (val - center + 0.5).rem_euclid(1.0) - 0.5
-}
-
-/// Fast Abramowitz & Stegun approximation of the Gauss error function $\text{erf}(x)$
-/// (maximum error $< 1.5 \times 10^{-7}$).
-#[inline]
-fn erf_approx(x: f64) -> f64 {
-    let sign = if x < 0.0 { -1.0 } else { 1.0 };
-    let x = x.abs();
-    let t = 1.0 / (1.0 + 0.3275911 * x);
-    let poly = t
-        * (0.254829592
-            + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
-    sign * (1.0 - poly * (-x * x).exp())
-}
-
 /// A 2D statistical distribution on the repeating unit torus $[0, 1)^2$.
 ///
 /// Represents both topological meeting spots (`ConfluId`) and pub/sub subscriber
@@ -257,3 +235,24 @@ impl ToroidalDist2D {
         self.sd = (sx, sy);
     }
 }
+
+/// Shortest signed displacement from `center` to `val` on a repeating $[0.0, 1.0)$ axis.
+///
+/// Re-centers the periodic axis on `center`, returning a value in $[-0.5, 0.5)$.
+#[inline]
+pub fn wrapped_diff(val: f64, center: f64) -> f64 {
+    (val - center + 0.5).rem_euclid(1.0) - 0.5
+}
+/// Fast Abramowitz & Stegun approximation of the Gauss error function $\text{erf}(x)$
+/// (maximum error $< 1.5 \times 10^{-7}$).
+#[inline]
+fn erf_approx(x: f64) -> f64 {
+    let sign = if x < 0.0 { -1.0 } else { 1.0 };
+    let x = x.abs();
+    let t = 1.0 / (1.0 + 0.3275911 * x);
+    let poly = t
+        * (0.254829592
+            + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+    sign * (1.0 - poly * (-x * x).exp())
+}
+

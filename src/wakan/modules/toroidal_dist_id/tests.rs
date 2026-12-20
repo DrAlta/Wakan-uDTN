@@ -1,3 +1,5 @@
+use crate::wakan::modules::conflu::CliqueState;
+
 use super::*;
 
 #[test]
@@ -108,38 +110,4 @@ fn test_clique_size_estimation_and_weighted_decay() {
     let before = tracker;
     tracker.observe(&partial_subcluster, 0);
     assert_eq!(tracker, before);
-}
-#[test]
-fn test_conflu_session_peer_leave_vs_self_departure() {
-    let self_pt = Point2D::new(0.20, 0.20);
-    let mut session = ConfluSession::new(self_pt, 3, 0.15);
-
-    // Build a meeting spot centered around (0.20, 0.20)
-    session.peer_join(0, 1, Point2D::new(0.18, 0.22));
-    session.peer_join(1, 2, Point2D::new(0.22, 0.18));
-    session.peer_join(2, 3, Point2D::new(0.19, 0.21));
-    session.peer_join(3, 4, Point2D::new(0.21, 0.19));
-
-    // Let the initial wave settle (avg delta = 1 -> timeout = 3 -> settles at t = 6)
-    assert_eq!(session.tick(6), SettleOutcome::MergedIntoCurrent);
-
-    // 1. One peer leaves -> remaining peers still represent the meeting spot
-    assert_eq!(session.peer_leave(4), LeaveOutcome::PeerDeparted);
-
-    // 2. Now the local node walks away with a far-off co-traveler (0.75, 0.75)
-    // and leaves the original cluster (1, 2, 3) behind
-    session.peer_join(7, 5, Point2D::new(0.75, 0.75));
-    assert_eq!(session.peer_leave(1), LeaveOutcome::PeerDeparted);
-    assert_eq!(session.peer_leave(2), LeaveOutcome::PeerDeparted);
-
-    match session.peer_leave(3) {
-        LeaveOutcome::SelfDeparted(finalized_conflu) => {
-            assert!((finalized_conflu.mean.0 - 0.20).abs() < 0.08);
-        }
-        other => panic!("expected SelfDeparted when leaving original cluster, got {other:?}"),
-    }
-
-    // New session now contains only co-traveler 5
-    assert_eq!(session.current_peer_count(), 1);
-    assert_eq!(session.historical_peer_count(), 1);
 }

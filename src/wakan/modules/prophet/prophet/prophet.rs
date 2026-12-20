@@ -39,7 +39,6 @@ pub struct Prophet {
 
     // timers
     pub next_hello: Time,
-    pub next_rib: Time,
 
     pub cfg: ProphetConfig,
 }
@@ -57,7 +56,6 @@ impl Prophet {
             sent_this_tick: HashSet::new(),
             next_bundle_id: 0,
             next_hello: 0,
-            next_rib: 0,
             cfg,
         }
     }
@@ -454,49 +452,25 @@ impl Prophet {
     }
 
     /// Drives RFC 6693 Section 4.3 Information Exchange (RIB + Bundle Passing).
+    /// Drives RFC 6693 Section 4.3 Information Exchange (RIB + Bundle Passing).
     fn drive_information_exchange(
         &mut self,
         now: Time,
         visible_neighbors: &HashSet<NodeId>,
         out: &mut Vec<Transmission<ProphetPacket>>,
     ) {
-        let has_established = visible_neighbors.iter().any(|nid| self.is_established(nid));
-        if !has_established {
-            return;
-        }
+        // Lazily computed once per tick if at least one peer needs a RIB update
+        let mut cached_rib: Option<(Vec<NodeId>, Vec<(u16, f64)>)> = None;
 
-        // Sub-phase 1: RIB Exchange
-        if now >= self.next_rib {
-            self.age_and_prune(now);
-            let (dict, entries) = self.build_rib_dict_and_entries();
-
-            out.push(Transmission::new(
-                now + 1,
-                ProphetPacket::RibDict {
-                    from: self.id.clone(),
-                    dict,
-                },
-            ));
-            out.push(Transmission::new(
-                now + 2,
-                ProphetPacket::Rib {
-                    from: self.id.clone(),
-                    entries,
-                },
-            ));
-
-            self.next_rib = now + self.cfg.rib_interval;
-        }
-
-        // Sub-phase 2: Bundle Passing (Offers & Data)
         for peer in visible_neighbors {
-            let (phase, rib_received, peer_rib, pending_offers, accepted_bundles) = {
+            let (phase, next_rib, rib_received, peer_rib, pending_offers, accepted_bundles) = {
                 let n = match self.neighbors.get(peer) {
                     Some(state) => state,
                     None => continue,
                 };
                 (
                     n.phase,
+                    n.next_rib,
                     n.rib_received,
                     n.rib.clone(),
                     n.pending_offers.clone(),
@@ -504,7 +478,39 @@ impl Prophet {
                 )
             };
 
-            if phase != NeighborPhase::Established || !rib_received {
+            if phase != NeighborPhase::Established {
+                continue;
+            }
+
+            // Sub-phase 1: Per-neighbor RIB Exchange
+            if now >= next_rib {
+                let (dict, entries) = cached_rib.get_or_insert_with(|| {
+                    self.age_and_prune(now);
+                    self.build_rib_dict_and_entries()
+                });
+
+                out.push(Transmission::new(
+                    now + 1,
+                    ProphetPacket::RibDict {
+                        from: self.id.clone(),
+                        dict: dict.clone(),
+                    },
+                ));
+                out.push(Transmission::new(
+                    now + 2,
+                    ProphetPacket::Rib {
+                        from: self.id.clone(),
+                        entries: entries.clone(),
+                    },
+                ));
+
+                if let Some(n) = self.neighbors.get_mut(peer) {
+                    n.next_rib = now + self.cfg.rib_interval;
+                }
+            }
+
+            // Sub-phase 2: Bundle Passing (Offers & Data)
+            if !rib_received {
                 continue;
             }
 

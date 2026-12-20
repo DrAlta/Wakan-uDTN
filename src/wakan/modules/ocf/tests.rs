@@ -334,3 +334,104 @@ fn test_proactive_contact_forging_from_lora_beacon_trail() {
     assert!(!sim.nodes[&1].is_wifi_awake());
     assert!(!sim.nodes[&2].is_wifi_awake());
 }
+#[test]
+fn test_asymmetric_clique_containment_in_large_crowd() {
+    let mut sim = DualRadioSim::new();
+    let cfg = OcfConfig {
+        beacon_interval: 2,
+        link_timeout: 4,
+        forge_threshold: 0.04,
+        ..Default::default()
+    };
+
+    // Node 1 (Source), Node 2 (Mule), Nodes 3 & 5 (Topic 55 Subscribers),
+    // Nodes 20 & 21 (Transit neighbors), Nodes 10..=18 (Bystanders)
+    for id in [1, 2, 3, 5, 20, 21].into_iter().chain(10..=18) {
+        sim.add_node(id, cfg.clone());
+    }
+    sim.nodes.get_mut(&3).unwrap().subscribe(55);
+    sim.nodes.get_mut(&5).unwrap().subscribe(55);
+
+    // Phase 1a: Source (1) meets Subscribers (3, 5) in a small clique session, then departs
+    for a in [1, 3, 5] {
+        for b in [1, 3, 5] {
+            if a < b {
+                sim.connect_lora(a, b);
+            }
+        }
+    }
+    for t in 0..6 {
+        sim.step(t);
+    }
+    for a in [1, 3, 5] {
+        for b in [1, 3, 5] {
+            if a < b {
+                sim.disconnect_lora(a, b);
+            }
+        }
+    }
+    for t in 6..11 {
+        sim.step(t);
+    }
+
+    // Phase 1b & 1c: Source (1) moves through two unrelated transit Conflus (Node 20, then Node 21)
+    sim.connect_lora(1, 20);
+    for t in 11..16 {
+        sim.step(t);
+    }
+    sim.disconnect_lora(1, 20);
+    for t in 16..21 {
+        sim.step(t);
+    }
+
+    sim.connect_lora(1, 21);
+    for t in 21..26 {
+        sim.step(t);
+    }
+    sim.disconnect_lora(1, 21);
+    for t in 26..31 {
+        sim.step(t);
+    }
+
+    // Phase 2: Mule (2) visits a 12-node crowd containing Subscribers (3, 5) + 9 bystanders (10..=18)
+    let crowd: Vec<u64> = [2, 3, 5].into_iter().chain(10..=18).collect();
+    for (i, &a) in crowd.iter().enumerate() {
+        for &b in &crowd[i + 1..] {
+            sim.connect_lora(a, b);
+        }
+    }
+    for t in 31..37 {
+        sim.step(t);
+    }
+    for (i, &a) in crowd.iter().enumerate() {
+        for &b in &crowd[i + 1..] {
+            sim.disconnect_lora(a, b);
+        }
+    }
+    for t in 37..42 {
+        sim.step(t);
+    }
+
+    // Phase 3: Source (1) meets Mule (2) with a Topic 55 bundle.
+    // FracMinHash containment detects the subscriber subset inside the 12-node crowd and forges Wi-Fi!
+    sim.nodes
+        .get_mut(&1)
+        .unwrap()
+        .create_bundle(42, BundleTarget::Topic(55), 2048);
+
+    sim.connect_lora(1, 2);
+    sim.connect_wifi(1, 2);
+
+    let mut wifi_frames = 0;
+    for t in 42..52 {
+        let (_, wifi) = sim.step(t);
+        wifi_frames += wifi;
+    }
+
+    assert!(
+        wifi_frames >= 2,
+        "expected proactive Wi-Fi forging via asymmetric FracMinHash containment"
+    );
+    assert!(!sim.nodes[&1].is_wifi_awake());
+    assert!(!sim.nodes[&2].is_wifi_awake());
+}

@@ -1,4 +1,4 @@
-use crate::wakan::modules::toroidal_dist_id::RoutingConfig;
+use crate::wakan::modules::conflu::RoutingConfig;
 use crate::wakan_sim::Time;
 
 #[derive(Debug, Clone)]
