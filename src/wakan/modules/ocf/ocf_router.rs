@@ -78,8 +78,6 @@ pub struct OcfRouter {
     // Periodic timers
     next_beacon: Time,
     next_evaporate: Time,
-
-
 }
 
 impl OcfRouter {
@@ -521,7 +519,8 @@ impl OcfRouter {
                 self.active_peers.insert(from_u64, now);
 
                 // Ignore rendezvous requests for bundles we already delivered or relayed
-                if self.delivered.contains(&bundle_id) || self.relayed_bundles.contains(&bundle_id) {
+                if self.delivered.contains(&bundle_id) || self.relayed_bundles.contains(&bundle_id)
+                {
                     return;
                 }
 
@@ -636,7 +635,6 @@ impl OcfRouter {
                     }
                 }
             }
-
         }
     }
 

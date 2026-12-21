@@ -1,22 +1,22 @@
+//! Distance-adaptive wire truncation (`8B`, `6B`, `4B`, `2B`) and bias-corrected
+//! containment comparisons for [`FracMinHashId`].
 
-use super::FracMinHashId;
+use super::{sketch::ALL_FRESH_NIBBLES, FracMinHashId};
 
 /// Distance-adaptive bit precision tiers for LoRa wire transmission (`8B`, `6B`, `4B`, `2B`).
 ///
-/// Each tier packs up to `slot_count()` smallest sorted hash fingerprints, each truncated
-/// to `bits_per_slot()` most-significant bits:
-/// - `Bits64`: 4 slots × 16 bits = 64 bits (8 bytes)
-/// - `Bits48`: 4 slots × 12 bits = 48 bits (6 bytes)
-/// - `Bits32`: 4 slots ×  8 bits = 32 bits (4 bytes)
-/// - `Bits16`: 2 slots ×  8 bits = 16 bits (2 bytes)
+/// Ordered from coarsest (`Bits16`) to finest (`Bits64`) so `Bits16 < Bits32 < Bits48 < Bits64`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PrecisionTier {
+    /// 16 bits total (2 slots × 8 bits = 2 bytes; `14+` hops).
     Bits16,
+    /// 32 bits total (4 slots × 8 bits = 4 bytes; `6..=13` hops).
     Bits32,
+    /// 48 bits total (4 slots × 12 bits = 6 bytes; `2..=5` hops).
     Bits48,
+    /// 64 bits total (4 slots × 16 bits = 8 bytes; `0..=1` hops).
     Bits64,
 }
-
 
 impl PrecisionTier {
     /// Number of hash fingerprint slots carried in this tier (`4` or `2`).
@@ -56,20 +56,18 @@ impl PrecisionTier {
 }
 
 /// A compact, prefix-truncatable FracMinHash wire identifier packed into `8`, `6`, `4`, or `2` bytes.
-///
-/// Unused slots (when a gathering has fewer than `tier.slot_count()` members) are zero-padded
-/// and tracked via `len` (inferred on decode as trailing `0` slots).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TruncatedFmhId {
+    /// Wire precision tier governing slot count and bit width.
     pub tier: PrecisionTier,
     /// Number of active fingerprint slots (`0..=4`).
     pub len: u8,
-    /// Right-aligned MSB-truncated fingerprints in ascending order.
+    /// Right-aligned MSB-truncated fingerprints in ascending order (`0` indicates unused slot).
     pub slots: [u16; 4],
 }
 
 impl TruncatedFmhId {
-    /// Quantizes a `FracMinHashId` into the specified `PrecisionTier`.
+    /// Quantizes a [`FracMinHashId`] into the specified [`PrecisionTier`].
     pub fn from_sketch(sketch: &FracMinHashId, tier: PrecisionTier) -> Self {
         let max_slots = tier.slot_count();
         let bits = tier.bits_per_slot();
@@ -78,7 +76,6 @@ impl TruncatedFmhId {
         let count = sketch.hashes.len().min(max_slots);
 
         for (i, &h) in sketch.hashes.iter().take(count).enumerate() {
-            // Map non-zero hashes into [1, 2^bits - 1] so `0` unambiguously marks an empty slot
             let raw = (h >> shift) as u16;
             slots[i] = raw.max(1);
         }
@@ -90,7 +87,7 @@ impl TruncatedFmhId {
         }
     }
 
-    /// Progressively truncates an already-quantized ID to a coarser `PrecisionTier`
+    /// Progressively truncates an already-quantized ID to a coarser [`PrecisionTier`]
     /// by dropping trailing slots and least-significant fingerprint bits.
     pub fn truncate_to(&self, target: PrecisionTier) -> Self {
         if target >= self.tier {
@@ -114,7 +111,7 @@ impl TruncatedFmhId {
         }
     }
 
-    /// Rehydrates a `TruncatedFmhId` into an in-memory `FracMinHashId` by placing each
+    /// Rehydrates a [`TruncatedFmhId`] into an in-memory [`FracMinHashId`] by placing each
     /// quantized fingerprint at the midpoint of its 64-bit hash bucket.
     pub fn rehydrate(&self) -> FracMinHashId {
         let bits = self.tier.bits_per_slot();
@@ -128,25 +125,23 @@ impl TruncatedFmhId {
 
         FracMinHashId {
             hashes,
+            freshness_nibbles: ALL_FRESH_NIBBLES,
             capacity: self.tier.slot_count(),
         }
     }
 
     /// Computes bias-corrected containment $\hat{C}(\text{self} \subseteq \text{other}) \in [0.0, 1.0]$
-    /// directly on wire-quantized IDs, aligning both to the coarser `PrecisionTier` and
+    /// directly on wire-quantized IDs, aligning both to the coarser [`PrecisionTier`] and
     /// subtracting random $2^{-b}$ fingerprint collision bias.
     pub fn containment(&self, other: &Self) -> f64 {
         if self.len == 0 || other.len == 0 {
             return 0.0;
         }
 
-        // Align both IDs to the coarser precision tier for apples-to-apples comparison
         let common_tier = self.tier.min(other.tier);
         let a = self.truncate_to(common_tier);
         let b = other.truncate_to(common_tier);
 
-        // Enforce common scale bound: only evaluate slots of `a` within `b`'s largest fingerprint
-        // when `b` saturated its slot budget
         let b_cap = common_tier.slot_count();
         let b_max = if (b.len as usize) >= b_cap {
             b.slots[(b.len as usize) - 1]
@@ -172,7 +167,6 @@ impl TruncatedFmhId {
 
         let raw_c = (matches as f64) / (a_valid.len() as f64);
 
-        // Subtract expected false-positive rate when `a` probes `b`'s `len` slots at `bits` width
         let bits = common_tier.bits_per_slot() as f64;
         let fp_prob = ((b.len as f64) * 2.0_f64.powf(-bits)).min(0.95);
         ((raw_c - fp_prob) / (1.0 - fp_prob)).clamp(0.0, 1.0)
@@ -210,7 +204,7 @@ impl TruncatedFmhId {
         }
     }
 
-    /// Unpacks a `TruncatedFmhId` from big-endian wire bytes according to `tier`.
+    /// Unpacks a [`TruncatedFmhId`] from big-endian wire bytes according to `tier`.
     pub fn from_bytes(bytes: &[u8], tier: PrecisionTier) -> Option<Self> {
         if bytes.len() != tier.byte_len() {
             return None;

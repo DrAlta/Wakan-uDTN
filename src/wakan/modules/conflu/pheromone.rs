@@ -300,7 +300,6 @@ impl ConfluGraph {
         }
     }
 
-
     /// Reinforces a directed transition `from -> to` using an exponential moving average (EMA)
     /// so repeated observations converge smoothly toward `weight` without saturating at `1.0`.
     pub fn record_transition(&mut self, from: &FracMinHashId, to: &FracMinHashId, weight: f64) {

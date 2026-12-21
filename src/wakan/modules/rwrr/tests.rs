@@ -38,9 +38,10 @@ fn test_conflu_session_peer_leave_vs_self_departure() {
 
     // New session retains remaining established peer {3} while newbie {5} settles
     assert_eq!(session.current_peer_count(), 1);
-    assert_eq!(session.peer_leave(3), LeaveOutcome::SelfDeparted(
-        FracMinHashId::from_nodes([100, 3]).unwrap()
-    ));
+    assert_eq!(
+        session.peer_leave(3),
+        LeaveOutcome::SelfDeparted(FracMinHashId::from_nodes([100, 3]).unwrap())
+    );
     // Now only co-traveler 5 remains in the new session
     assert_eq!(session.current_peer_count(), 1);
 }
@@ -367,6 +368,7 @@ fn test_forged_wifi_direct_bundolphin_delivery() {
 fn test_multihop_trajectory_auction_and_delivery_receipt_despawn() {
     let mut sim = DualRadioSim::new();
     let cfg = RwrrConfig {
+        min_cycle_visits: 1,
         heartbeat_interval: 2,
         link_timeout: 5,
         forge_threshold: 0.01,
@@ -424,6 +426,7 @@ fn test_rama_converge_coalition_bundolphin_slicing() {
     // Source (1) has plenty of buffer; Mules (2, 3) each have room for only 2 Bundolphins (2 KB);
     // Destination (4) has full buffer.
     let src_cfg = RwrrConfig {
+        min_cycle_visits: 1,
         heartbeat_interval: 2,
         link_timeout: 5,
         bundolphin_max_bytes: 1024,
@@ -556,6 +559,7 @@ fn test_spaghettification_partial_drop_and_recovery() {
 fn test_trajectory_auction_chooses_conflu_b_over_conflu_a() {
     let mut sim = DualRadioSim::new();
     let cfg = RwrrConfig {
+        min_cycle_visits: 1,
         heartbeat_interval: 2,
         link_timeout: 4,
         forge_threshold: 0.01,
@@ -643,137 +647,6 @@ fn test_trajectory_auction_chooses_conflu_b_over_conflu_a() {
 }
 
 #[test]
-fn test_depot_claim_stub_and_targeted_pickup() {
-    let mut sim = DualRadioSim::new();
-    let cfg = RwrrConfig {
-        heartbeat_interval: 2,
-        link_timeout: 4,
-        forge_threshold: 0.01,
-        rendezvous_ttl: 30,
-        max_buffer_bytes: 512 * 1024,
-        ..Default::default()
-    };
-
-    // Node 1: Origin / Rama Depot at Conflu_Depot ({1, 10})
-    // Node 2: Mule traveling Conflu_Depot ({1, 2, 10}) <-> Conflu_Likely ({2, 20})
-    // Node 20: Anchor peer at Conflu_Likely where Destination 99 routinely appears
-    // Node 99: Destination (initially offline while the 200 KB bundle rests at Depot 1)
-    for id in [1, 2, 10, 20, 99] {
-        sim.add_node(id, cfg.clone());
-    }
-
-    // 1. Train topology:
-    //    - Depot 1 establishes Conflu_Depot ({1, 10})
-    //    - Anchor 20 meets Destination 99 ({20, 99}), then meets Mule 2 twice so Node 20's
-    //      2-hop trail [C_20_99 -> C_2_20] propagates downstream reachability to Mule 2
-    sim.connect_lora(1, 10);
-    for t in 0..5 {
-        sim.step(t);
-    }
-    sim.disconnect_lora(1, 10);
-    for t in 5..10 {
-        sim.step(t);
-    }
-
-    sim.connect_lora(20, 99);
-    for t in 10..15 {
-        sim.step(t);
-    }
-    sim.disconnect_lora(20, 99);
-    for t in 15..20 {
-        sim.step(t);
-    }
-
-    sim.connect_lora(2, 20);
-    for t in 20..24 {
-        sim.step(t);
-    }
-    sim.disconnect_lora(2, 20);
-    for t in 24..27 {
-        sim.step(t);
-    }
-    sim.connect_lora(2, 20);
-    for t in 27..32 {
-        sim.step(t);
-    }
-    sim.disconnect_lora(2, 20);
-
-    // 2. Destination 99 is offline. Depot 1 creates a heavy 200 KB Data bundle and emits a
-    //    lightweight 24-byte ClaimStub routed toward Conflu_Likely via Mule 2.
-    let heavy_bytes = 200 * 1024;
-    let (heavy_id, _) = sim
-        .nodes
-        .get_mut(&1)
-        .unwrap()
-        .create_bundle(32, 99, heavy_bytes);
-    let stub = sim
-        .nodes
-        .get_mut(&1)
-        .unwrap()
-        .park_in_depot_and_emit_stub(32, heavy_id)
-        .expect("expected ClaimStub created");
-    assert_eq!(stub.size_bytes, CLAIM_STUB_BYTES);
-
-        // Depot 1 meets Mule 2: Mule 2 carries only the 24-byte ClaimStub (NOT the 200 KB payload)
-    sim.connect_lora(1, 2);
-    sim.connect_lora(1, 10);
-    sim.connect_lora(2, 10);
-    sim.connect_wifi(1, 2);
-    for t in 32..46 {
-        sim.step(t);
-    }
-    sim.disconnect_lora(1, 2);
-    sim.disconnect_lora(1, 10);
-    sim.disconnect_lora(2, 10);
-    sim.disconnect_wifi(1, 2);
-    for t in 46..51 {
-        sim.step(t);
-    }
-
-    assert_eq!(sim.nodes[&1].used_buffer_bytes(), heavy_bytes);
-    assert_eq!(sim.nodes[&2].used_buffer_bytes(), CLAIM_STUB_BYTES);
-
-    // 3. Mule 2 arrives at Conflu_Likely ({2, 20}) where Destination 99 now appears and delivers
-    //    the 24-byte ClaimStub
-    sim.connect_lora(2, 20);
-    sim.connect_lora(2, 99);
-    sim.connect_lora(20, 99);
-    sim.connect_wifi(2, 99);
-    for t in 51..62 {
-        sim.step(t);
-    }
-    sim.disconnect_lora(2, 20);
-    sim.disconnect_lora(2, 99);
-    sim.disconnect_lora(20, 99);
-    sim.disconnect_wifi(2, 99);
-    for t in 62..67 {
-        sim.step(t);
-    }
-
-    assert!(sim.nodes[&99].is_delivered(stub.bundle_id));
-
-    // 4. Destination 99 sends a targeted PickupRequest to Depot 1 and pulls the 200 KB payload
-    sim.connect_lora(1, 99);
-    sim.connect_wifi(1, 99);
-    for t in 67..84 {
-        sim.step(t);
-    }
-    // 4. Destination 99 sends a targeted PickupRequest to Depot 1 and pulls the 200 KB payload
-    sim.connect_lora(1, 99);
-    sim.connect_wifi(1, 99);
-    for t in 62..78 {
-        sim.step(t);
-    }
-
-    assert!(
-        sim.nodes[&99].is_delivered(heavy_id),
-        "expected Destination 99 to pull the 200 KB bundle directly from Depot 1"
-    );
-    assert_eq!(sim.nodes[&1].used_buffer_bytes(), 0);
-    assert!(!sim.nodes[&1].is_wifi_awake());
-    assert!(!sim.nodes[&99].is_wifi_awake());
-}
-#[test]
 fn test_rama_depot_load_shedding_across_conflu() {
     let mut sim = DualRadioSim::new();
     let cfg = RwrrConfig {
@@ -826,6 +699,7 @@ fn test_rama_depot_load_shedding_across_conflu() {
 fn test_cul_de_sac_spur_backtracking_via_leg_memory() {
     let mut sim = DualRadioSim::new();
     let cfg = RwrrConfig {
+        min_cycle_visits: 2,
         heartbeat_interval: 2,
         link_timeout: 4,
         forge_threshold: 0.01,
@@ -835,117 +709,173 @@ fn test_cul_de_sac_spur_backtracking_via_leg_memory() {
     };
 
     // Topology:
-    //   Conflu D ({4, 99}) <---[Mule 4]--- Conflu A ({1, 2, 4, 10}) ---[Mule 2]---> Conflu B ({2, 20}) [Dead End]
-    for id in [1, 2, 4, 10, 20, 99] {
+    //   Conflu D ({4, 99}) <---[Mule 4]--- Conflu A ({1, 2, 4, 10, 11}) ---[Mule 2]---> Conflu B ({2, 20}) [Dead End]
+    //   Transient node 21 seeds Mule 2 with a stale belief about Conflu B -> 99, then leaves.
+    for id in [1, 2, 4, 10, 11, 20, 21, 99] {
         sim.add_node(id, cfg.clone());
     }
 
-    // 1. Train Mule 2's cycle: Conflu A ({2, 10}) <-> Conflu B ({2, 20})
+    // 1. Train Mule 2's repeatable cycle (2 visits each to {2, 10} and {2, 20}):
+    //    Visit 1: {2, 10} -> {2, 20}
     sim.connect_lora(2, 10);
     for t in 0..5 {
         sim.step(t);
     }
     sim.disconnect_lora(2, 10);
-    for t in 5..10 {
+    for t in 5..9 {
         sim.step(t);
     }
 
     sim.connect_lora(2, 20);
-    for t in 10..15 {
+    for t in 9..14 {
         sim.step(t);
     }
     sim.disconnect_lora(2, 20);
-    for t in 15..20 {
+    for t in 14..18 {
         sim.step(t);
     }
 
-    // Give Mule 2 a stale belief that Conflu B ({2, 20}) reaches Destination 99
-    sim.connect_lora(20, 99);
-    for t in 20..25 {
+    //    Visit 2: {2, 10} -> {2, 20} (reaches min_cycle_visits = 2 for Mule 2)
+    sim.connect_lora(2, 10);
+    for t in 18..23 {
         sim.step(t);
     }
-    sim.disconnect_lora(20, 99);
-    for t in 25..30 {
+    sim.disconnect_lora(2, 10);
+    for t in 23..27 {
         sim.step(t);
     }
+
     sim.connect_lora(2, 20);
-    for t in 30..35 {
+    for t in 27..32 {
         sim.step(t);
     }
     sim.disconnect_lora(2, 20);
-    for t in 35..40 {
+    for t in 32..36 {
         sim.step(t);
     }
 
-    // 2. Train Mule 4's live route: Conflu A ({4, 10}) <-> Conflu D ({4, 99})
-    sim.connect_lora(4, 10);
-    for t in 40..45 {
+    // Seed Mule 2 with a stale belief via transient node 21 that Conflu B ({2, 20}) reaches 99,
+    // while Node 20 itself has NO active route to 99 in Phase 4
+    sim.connect_lora(21, 99);
+    for t in 36..41 {
         sim.step(t);
     }
-    sim.disconnect_lora(4, 10);
+    sim.disconnect_lora(21, 99);
+    for t in 41..45 {
+        sim.step(t);
+    }
+    sim.connect_lora(20, 21);
     for t in 45..50 {
         sim.step(t);
     }
+    sim.disconnect_lora(20, 21);
+    for t in 50..54 {
+        sim.step(t);
+    }
+    sim.connect_lora(2, 20);
+    sim.connect_lora(20, 21);
+    sim.connect_lora(2, 21);
+    for t in 54..59 {
+        sim.step(t);
+    }
+    sim.disconnect_lora(2, 20);
+    sim.disconnect_lora(20, 21);
+    sim.disconnect_lora(2, 21);
+    for t in 59..63 {
+        sim.step(t);
+    }
 
+    // 2. Train Mule 4's repeatable live route (2 visits each to {4, 11} and {4, 99}):
+    //    Visit 1: {4, 11} -> {4, 99}
+    sim.connect_lora(4, 11);
+    for t in 63..68 {
+        sim.step(t);
+    }
+    sim.disconnect_lora(4, 11);
+    for t in 68..72 {
+        sim.step(t);
+    }
     sim.connect_lora(4, 99);
-    for t in 50..55 {
+    for t in 72..77 {
         sim.step(t);
     }
     sim.disconnect_lora(4, 99);
-    for t in 55..60 {
+    for t in 77..81 {
         sim.step(t);
     }
 
-    // 3. Source 1 meets Mule 2 at Conflu A ({1, 2, 10}) and hands off bundle for Node 99
-    let (bundle_id, _) = sim.nodes.get_mut(&1).unwrap().create_bundle(60, 99, 2048);
+    //    Visit 2: {4, 11} -> {4, 99} (reaches min_cycle_visits = 2 for Mule 4)
+    sim.connect_lora(4, 11);
+    for t in 81..86 {
+        sim.step(t);
+    }
+    sim.disconnect_lora(4, 11);
+    for t in 86..90 {
+        sim.step(t);
+    }
+    sim.connect_lora(4, 99);
+    for t in 90..95 {
+        sim.step(t);
+    }
+    sim.disconnect_lora(4, 99);
+    for t in 95..99 {
+        sim.step(t);
+    }
+    // 3. Source 1 meets Mule 2 on its outbound leg toward Conflu B and hands off bundle for Node 99
+    let (bundle_id, _) = sim.nodes.get_mut(&1).unwrap().create_bundle(99, 99, 2048);
 
     sim.connect_lora(1, 2);
-    sim.connect_lora(1, 10);
-    sim.connect_lora(2, 10);
     sim.connect_wifi(1, 2);
-    for t in 60..70 {
+    for t in 99..110 {
         sim.step(t);
     }
     sim.disconnect_lora(1, 2);
+    sim.disconnect_wifi(1, 2);
+    for t in 110..115 {
+        sim.step(t);
+    }
     sim.disconnect_lora(1, 10);
     sim.disconnect_lora(2, 10);
-    sim.disconnect_wifi(1, 2);
-    for t in 70..75 {
+    for t in 110..115 {
         sim.step(t);
     }
 
     // 4. Mule 2 visits dead-end Conflu B ({2, 20}) — nobody can deliver to 99, so Mule 2 keeps it
     sim.connect_lora(2, 20);
     sim.connect_wifi(2, 20);
-    for t in 75..83 {
+    for t in 115..123 {
         sim.step(t);
     }
     sim.disconnect_lora(2, 20);
     sim.disconnect_wifi(2, 20);
-    for t in 83..88 {
+    for t in 123..128 {
         sim.step(t);
     }
 
-    // 5. Mule 2 backtracks to Conflu A ({2, 4, 10}) and hands off to Mule 4 (Conflu D -> 99)
+    // 5. Mule 2 backtracks to Conflu A ({2, 4, 10, 11}) and hands off to Mule 4 (Conflu D -> 99)
     sim.connect_lora(2, 4);
     sim.connect_lora(2, 10);
+    sim.connect_lora(2, 11);
     sim.connect_lora(4, 10);
+    sim.connect_lora(4, 11);
     sim.connect_wifi(2, 4);
-    for t in 88..98 {
+    for t in 128..140 {
         sim.step(t);
     }
     sim.disconnect_lora(2, 4);
     sim.disconnect_lora(2, 10);
+    sim.disconnect_lora(2, 11);
     sim.disconnect_lora(4, 10);
+    sim.disconnect_lora(4, 11);
     sim.disconnect_wifi(2, 4);
-    for t in 98..103 {
+    for t in 140..145 {
         sim.step(t);
     }
 
     // 6. Mule 4 delivers to Destination 99 at Conflu D
     sim.connect_lora(4, 99);
     sim.connect_wifi(4, 99);
-    for t in 103..115 {
+    for t in 145..158 {
         sim.step(t);
     }
 
@@ -956,4 +886,141 @@ fn test_cul_de_sac_spur_backtracking_via_leg_memory() {
     assert_eq!(sim.nodes[&1].used_buffer_bytes(), 0);
     assert_eq!(sim.nodes[&2].used_buffer_bytes(), 0);
     assert_eq!(sim.nodes[&4].used_buffer_bytes(), 0);
+}
+
+#[test]
+fn test_depot_claim_stub_and_targeted_pickup() {
+    let mut sim = DualRadioSim::new();
+    let cfg = RwrrConfig {
+        min_cycle_visits: 1,
+        heartbeat_interval: 2,
+        link_timeout: 4,
+        forge_threshold: 0.01,
+        rendezvous_ttl: 30,
+        max_buffer_bytes: 512 * 1024,
+        ..Default::default()
+    };
+
+    // Node 1: Origin / Rama Depot at Conflu_Depot ({1, 10})
+    // Node 2: Mule traveling Conflu_Depot ({1, 2, 10}) <-> Conflu_Likely ({2, 20})
+    // Node 20: Anchor peer cycling {20, 99} <-> {2, 20}
+    // Node 99: Destination (initially offline while the 200 KB bundle rests at Depot 1)
+    for id in [1, 2, 10, 20, 99] {
+        sim.add_node(id, cfg.clone());
+    }
+
+    // 1. Train topology:
+    //    - Depot 1 establishes Conflu_Depot ({1, 10})
+    //    - Anchor 20 completes a real cycle {20, 99} -> {2, 20} -> {20, 99} -> {2, 20} so Mule 2
+    //      learns the directed transition C_2_20 -> C_20_99
+    sim.connect_lora(1, 10);
+    for t in 0..5 {
+        sim.step(t);
+    }
+    sim.disconnect_lora(1, 10);
+    for t in 5..10 {
+        sim.step(t);
+    }
+
+    sim.connect_lora(20, 99);
+    for t in 10..15 {
+        sim.step(t);
+    }
+    sim.disconnect_lora(20, 99);
+    for t in 15..18 {
+        sim.step(t);
+    }
+
+    sim.connect_lora(2, 20);
+    for t in 18..23 {
+        sim.step(t);
+    }
+    sim.disconnect_lora(2, 20);
+    for t in 23..26 {
+        sim.step(t);
+    }
+
+    sim.connect_lora(20, 99);
+    for t in 26..31 {
+        sim.step(t);
+    }
+    sim.disconnect_lora(20, 99);
+    for t in 31..34 {
+        sim.step(t);
+    }
+
+    sim.connect_lora(2, 20);
+    for t in 34..39 {
+        sim.step(t);
+    }
+    sim.disconnect_lora(2, 20);
+
+    // 2. Destination 99 is offline. Depot 1 creates a heavy 200 KB Data bundle and emits a
+    //    lightweight 24-byte ClaimStub routed toward Conflu_Likely via Mule 2.
+    let heavy_bytes = 200 * 1024;
+    let (heavy_id, _) = sim
+        .nodes
+        .get_mut(&1)
+        .unwrap()
+        .create_bundle(39, 99, heavy_bytes);
+    let stub = sim
+        .nodes
+        .get_mut(&1)
+        .unwrap()
+        .park_in_depot_and_emit_stub(39, heavy_id)
+        .expect("expected ClaimStub created");
+    assert_eq!(stub.size_bytes, CLAIM_STUB_BYTES);
+
+    // Depot 1 meets Mule 2: Mule 2 carries only the 24-byte ClaimStub (NOT the 200 KB payload)
+    sim.connect_lora(1, 2);
+    sim.connect_lora(1, 10);
+    sim.connect_lora(2, 10);
+    sim.connect_wifi(1, 2);
+    for t in 39..53 {
+        sim.step(t);
+    }
+    sim.disconnect_lora(1, 2);
+    sim.disconnect_lora(1, 10);
+    sim.disconnect_lora(2, 10);
+    sim.disconnect_wifi(1, 2);
+    for t in 53..58 {
+        sim.step(t);
+    }
+
+    assert_eq!(sim.nodes[&1].used_buffer_bytes(), heavy_bytes);
+    assert_eq!(sim.nodes[&2].used_buffer_bytes(), CLAIM_STUB_BYTES);
+
+    // 3. Mule 2 arrives at Conflu_Likely ({2, 20}) where Destination 99 now appears and delivers
+    //    the 24-byte ClaimStub
+    sim.connect_lora(2, 20);
+    sim.connect_lora(2, 99);
+    sim.connect_lora(20, 99);
+    sim.connect_wifi(2, 99);
+    for t in 58..69 {
+        sim.step(t);
+    }
+    sim.disconnect_lora(2, 20);
+    sim.disconnect_lora(2, 99);
+    sim.disconnect_lora(20, 99);
+    sim.disconnect_wifi(2, 99);
+    for t in 69..74 {
+        sim.step(t);
+    }
+
+    assert!(sim.nodes[&99].is_delivered(stub.bundle_id));
+
+    // 4. Destination 99 sends a targeted PickupRequest to Depot 1 and pulls the 200 KB payload
+    sim.connect_lora(1, 99);
+    sim.connect_wifi(1, 99);
+    for t in 74..90 {
+        sim.step(t);
+    }
+
+    assert!(
+        sim.nodes[&99].is_delivered(heavy_id),
+        "expected Destination 99 to pull the 200 KB bundle directly from Depot 1"
+    );
+    assert_eq!(sim.nodes[&1].used_buffer_bytes(), 0);
+    assert!(!sim.nodes[&1].is_wifi_awake());
+    assert!(!sim.nodes[&99].is_wifi_awake());
 }

@@ -60,9 +60,7 @@ impl CliqueState {
         let k_f = k as f64;
         let beta = k_f / (k_f + memory_cap);
 
-        let implied_total = (self.est_size + new_unique_est)
-            .max(sketch_card)
-            .max(k_f);
+        let implied_total = (self.est_size + new_unique_est).max(sketch_card).max(k_f);
 
         self.est_size = ((1.0 - beta) * self.est_size + beta * implied_total).max(1.0);
     }

@@ -77,3 +77,26 @@ fn test_wire_truncation_and_roundtrip_all_tiers() {
         t16.symmetric_containment(&t64)
     );
 }
+#[test]
+fn test_four_bit_freshness_decayed_union_eviction_and_refresh() {
+    let mut sketch = FracMinHashId::from_nodes([10, 20]).unwrap();
+    let regular_only = FracMinHashId::from_nodes([10]).unwrap();
+    let both = FracMinHashId::from_nodes([10, 20]).unwrap();
+
+    // Absent for 15 epochs: node 20's freshness counts down 15 -> 0 (still retained at 0)
+    for _ in 0..15 {
+        sketch.decayed_union(&regular_only);
+    }
+    assert_eq!(sketch.contains_node(20), Some(true));
+
+    // Reappearing on epoch 16 refreshes node 20's counter back to 15
+    sketch.decayed_union(&both);
+    assert_eq!(sketch.contains_node(20), Some(true));
+
+    // Now absent for 16 consecutive epochs (15 -> 0, then 0 -> -1): node 20 is evicted
+    for _ in 0..16 {
+        sketch.decayed_union(&regular_only);
+    }
+    assert_eq!(sketch.contains_node(10), Some(true));
+    assert_eq!(sketch.contains_node(20), Some(false));
+}

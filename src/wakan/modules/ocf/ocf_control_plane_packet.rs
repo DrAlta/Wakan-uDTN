@@ -1,5 +1,10 @@
-use crate::{wakan::modules::{conflu::{CarrierBid, ConfluKey, PheromoneTrail}, ocf::BundleTarget}, wakan_sim::NodeId};
-
+use crate::{
+    wakan::modules::{
+        conflu::{CarrierBid, ConfluKey, PheromoneTrail},
+        ocf::BundleTarget,
+    },
+    wakan_sim::NodeId,
+};
 
 /// Packets transmitted over the long-range, low-bandwidth Control Plane (e.g., LoRa).
 #[derive(Debug, Clone)]
