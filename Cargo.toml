@@ -3,40 +3,47 @@ name = "wakan-sim"
 version = "0.1.0"
 edition = "2021"
 
-[[bin]]
-name = "beacon_test"
-path = "src/bin/beacon_test.rs"
-required-features = ["beepy_node"]
-
-[[bin]]
-name = "chad"
-path = "src/bin/chad.rs"
-required-features = ["scoms_tree_node"]
-
+# graph tests
 [[bin]]
 name = "donut_graph_test"
-path = "src/bin/donut_graph_test.rs"
+path = "src/bin/graph_test_donut.rs"
 required-features = ["beepy_node"]
 
+# node tests
 [[bin]]
-name = "headless_template"
-path = "src/bin/headless_template.rs"
-required-features = ["flood_node"]
+name = "beacon_test"
+path = "src/bin/node_beacon_test.rs"
+required-features = ["beacon_throttling"]
 
 [[bin]]
 name = "local_minimum_clusters"
-path = "src/bin/local_minimum_clusters.rs"
+path = "src/bin/node_local_minimum_clusters.rs"
 required-features = ["local_minimum_cluster_node"]
 
 [[bin]]
+name = "chad"
+path = "src/bin/node_scom_chad.rs"
+required-features = ["scoms_tree_node"]
+
+[[bin]]
 name = "scoms1"
-path = "src/bin/scoms1.rs"
+path = "src/bin/node_scoms1.rs"
 required-features = ["scoms_tree_node"]
 
 [[bin]]
 name = "scoms2"
-path = "src/bin/scoms2.rs"
+path = "src/bin/node_scoms2.rs"
 required-features = ["scoms_tree_node"]
+
+# stand along complexs
+
+# templates
+[[bin]]
+name = "template_headless"
+path = "src/bin/template_headless.rs"
+required-features = ["flood_node"]
+
+
 
 [dependencies]
 macroquad = "0.4.13"
@@ -49,7 +56,7 @@ ordered-f32 = { version = "0.1.11", git = "https://github.com/DrAlta/rust-ordere
 itertools = "0.14.0"
 
 [features]
-default = ["debug", "error", "info", "trace", "trace-scoms-tree-node"]
+default = ["debug", "error", "info", "trace", "prophet", "beepy_node", "ocf"]
 debug = []
 error = []
 info = []
@@ -65,20 +72,27 @@ trace-scoms-tree-node-update = []
 trace-scoms-tree-node-update-tree-merge = []
 trace-wakan-node = []
 zillions-of-trees-node-update = []
+
 # modules
+
 approach = []
 beacon_throttling = []
+frac_min_hash = []
 inoculated_tree = []
 lahar_routing = []
 prophet = []
-sparce_over_undernet = []
-undernet = []
+conflu = []
+ocf = ["conflu"]
+rwrr = []
+
 # nodes
+
 beepy_node = []
 flood_node = []
 inoculated_tree_node = []
 local_minimum_cluster_node = []
 lahar_node = []
+ocf_node = []
 scoms_tree_node = []
 virtual_vote_node = []
 wakan_node = []
