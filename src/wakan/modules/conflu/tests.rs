@@ -1,6 +1,9 @@
+#[cfg(feature = "frac_min_hash")]
 use super::*;
-use crate::wakan::modules::frac_min_hash::{FracMinHashId, PrecisionTier, TruncatedFmhId};
+#[cfg(feature = "frac_min_hash")]
+use crate::wakan::modules::frac_min_hash::{FracMinHashId, TruncatedFmhId};
 
+#[cfg(feature = "frac_min_hash")]
 #[test]
 fn test_belief_propagation_diamond_and_parent_damping() {
     let c_root = FracMinHashId::from_nodes([1, 2, 3]).unwrap();
@@ -38,6 +41,7 @@ fn test_belief_propagation_diamond_and_parent_damping() {
     );
 }
 
+#[cfg(feature = "frac_min_hash")]
 #[test]
 fn test_backward_pheromone_ingestion_with_truncated_hops() {
     let c0 = FracMinHashId::from_nodes([10, 11, 12, 13]).unwrap();

@@ -1,18 +1,21 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::wakan_sim::{NodeId, Time};
+use crate::{
+    wakan::modules::frac_min_hash::FracMinHashId,
+    wakan_sim::{NodeId, Time},
+};
 
 use super::{BundleTarget, OcfConfig, OcfControlPlanePacket, OcfMulePacket, OcfRouter};
 
 /// Dual-radio network test harness simulating separate LoRa (control) and Wi-Fi (mule/data)
 /// visibility graphs and packet delivery times.
 struct DualRadioSim {
-    nodes: HashMap<u64, OcfRouter>,
+    nodes: HashMap<u64, OcfRouter<FracMinHashId>>,
     node_ids: HashMap<u64, NodeId>,
     lora_vis: HashMap<u64, HashSet<u64>>,
     wifi_vis: HashMap<u64, HashSet<u64>>,
-    ctrl_in_flight: Vec<(Time, u64, OcfControlPlanePacket)>,
-    mule_in_flight: Vec<(Time, u64, OcfMulePacket)>,
+    ctrl_in_flight: Vec<(Time, u64, OcfControlPlanePacket<FracMinHashId>)>,
+    mule_in_flight: Vec<(Time, u64, OcfMulePacket<FracMinHashId>)>,
 }
 
 impl DualRadioSim {
@@ -65,7 +68,8 @@ impl DualRadioSim {
         let mut lora_pkts_sent = 0;
         let mut wifi_pkts_sent = 0;
 
-        let mut ready_ctrl: HashMap<u64, Vec<OcfControlPlanePacket>> = HashMap::new();
+        let mut ready_ctrl: HashMap<u64, Vec<OcfControlPlanePacket<FracMinHashId>>> =
+            HashMap::new();
         self.ctrl_in_flight.retain(|(deliver_at, dst, pkt)| {
             if *deliver_at <= now {
                 ready_ctrl.entry(*dst).or_default().push(pkt.clone());
@@ -75,7 +79,7 @@ impl DualRadioSim {
             }
         });
 
-        let mut ready_mule: HashMap<u64, Vec<OcfMulePacket>> = HashMap::new();
+        let mut ready_mule: HashMap<u64, Vec<OcfMulePacket<FracMinHashId>>> = HashMap::new();
         self.mule_in_flight.retain(|(deliver_at, dst, pkt)| {
             if *deliver_at <= now {
                 ready_mule.entry(*dst).or_default().push(pkt.clone());

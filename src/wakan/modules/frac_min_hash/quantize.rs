@@ -1,59 +1,9 @@
 //! Distance-adaptive wire truncation (`8B`, `6B`, `4B`, `2B`) and bias-corrected
 //! containment comparisons for [`FracMinHashId`].
 
+use crate::wakan::modules::conflu::PrecisionTier;
+
 use super::{sketch::ALL_FRESH_NIBBLES, FracMinHashId};
-
-/// Distance-adaptive bit precision tiers for LoRa wire transmission (`8B`, `6B`, `4B`, `2B`).
-///
-/// Ordered from coarsest (`Bits16`) to finest (`Bits64`) so `Bits16 < Bits32 < Bits48 < Bits64`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum PrecisionTier {
-    /// 16 bits total (2 slots × 8 bits = 2 bytes; `14+` hops).
-    Bits16,
-    /// 32 bits total (4 slots × 8 bits = 4 bytes; `6..=13` hops).
-    Bits32,
-    /// 48 bits total (4 slots × 12 bits = 6 bytes; `2..=5` hops).
-    Bits48,
-    /// 64 bits total (4 slots × 16 bits = 8 bytes; `0..=1` hops).
-    Bits64,
-}
-
-impl PrecisionTier {
-    /// Number of hash fingerprint slots carried in this tier (`4` or `2`).
-    #[inline]
-    pub const fn slot_count(self) -> usize {
-        match self {
-            PrecisionTier::Bits64 | PrecisionTier::Bits48 | PrecisionTier::Bits32 => 4,
-            PrecisionTier::Bits16 => 2,
-        }
-    }
-
-    /// Number of most-significant hash bits stored per slot (`16`, `12`, or `8`).
-    #[inline]
-    pub const fn bits_per_slot(self) -> u8 {
-        match self {
-            PrecisionTier::Bits64 => 16,
-            PrecisionTier::Bits48 => 12,
-            PrecisionTier::Bits32 | PrecisionTier::Bits16 => 8,
-        }
-    }
-
-    /// Total wire size in bytes (`8`, `6`, `4`, or `2`).
-    #[inline]
-    pub const fn byte_len(self) -> usize {
-        (self.slot_count() * (self.bits_per_slot() as usize)) / 8
-    }
-
-    /// Selects the appropriate precision tier for a given hop distance.
-    pub const fn for_hop_distance(hops: usize) -> Self {
-        match hops {
-            0..=1 => PrecisionTier::Bits64,
-            2..=5 => PrecisionTier::Bits48,
-            6..=13 => PrecisionTier::Bits32,
-            _ => PrecisionTier::Bits16,
-        }
-    }
-}
 
 /// A compact, prefix-truncatable FracMinHash wire identifier packed into `8`, `6`, `4`, or `2` bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

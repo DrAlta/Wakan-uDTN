@@ -1,10 +1,10 @@
 pub use macroquad::prelude::*;
 
-use crate::wakan_sim::{Graph, WirelessNode};
+use crate::wakan_sim::{Graph, Radio, WirelessNode};
 
 pub fn draw_graph_edges<
     P: Ord + PartialOrd + Eq + PartialEq,
-    N: WirelessNode<P, C> + Ord + PartialOrd + Eq + PartialEq,
+    N: WirelessNode<P, C> + Radio<P, 0> + Ord + PartialOrd + Eq + PartialEq,
     C,
 >(
     graph: &Graph<P, N, C>,

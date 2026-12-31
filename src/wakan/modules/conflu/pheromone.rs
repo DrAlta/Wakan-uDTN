@@ -1,19 +1,19 @@
 //! Bounded encounter memory ([`MeetingCounts`]), distance-adaptive pheromone trails
 //! ([`PheromoneTrail`]), and backward-chained contact graph routing ([`ConfluGraph`])
-//! backed by [`FracMinHashId`] and [`TruncatedFmhId`].
+//! backed by [`ConfluSketch`] and [`TruncatedConfluKey`].
 
 use std::{
     cmp::Ordering,
     collections::{BinaryHeap, HashMap, HashSet},
 };
 
-use crate::wakan::modules::{
-    conflu::{CarrierBid, HeapEntry, RoutingConfig, RoutingTarget},
-    frac_min_hash::{FracMinHashId, PrecisionTier, TruncatedFmhId},
+use crate::wakan::modules::conflu::{
+    CarrierBid, ConfluSketch, HeapEntry, PrecisionTier, RoutingConfig, RoutingTarget,
+    TruncatedConfluKey,
 };
 
-/// Canonical 64-bit key (`4 × 16-bit` sorted FracMinHash fingerprints) indexing `Conflu` vertices.
-pub type ConfluKey = TruncatedFmhId;
+/// Canonical wire-quantized key (`S::Truncated`) indexing `Conflu` vertices.
+pub type ConfluKey<S> = <S as ConfluSketch>::Truncated;
 
 /// Learning rate used for exponential moving average (EMA) edge-weight updates in [`ConfluGraph`].
 const EDGE_EMA_ALPHA: f64 = 0.35;
@@ -50,21 +50,21 @@ impl LotteryRng {
     }
 }
 
-/// Bounded-memory encounter table (`NodeId -> ConfluKey -> ticket_count`) with
+/// Bounded-memory encounter table (`NodeId -> ConfluKey<S> -> ticket_count`) with
 /// weighted ticket-lottery decay.
 ///
 /// Whenever total stored tickets exceed `ticket_budget`, random weighted draws decrement
 /// entries so frequent, repeatable encounters survive while one-off meetings fade out.
 #[derive(Debug, Clone)]
-pub struct MeetingCounts {
-    counts: HashMap<u64, HashMap<ConfluKey, u8>>,
+pub struct MeetingCounts<S: ConfluSketch> {
+    counts: HashMap<u64, HashMap<ConfluKey<S>, u8>>,
     total_tickets: u64,
     ticket_budget: u64,
     match_threshold: f64,
     rng: LotteryRng,
 }
 
-impl MeetingCounts {
+impl<S: ConfluSketch> MeetingCounts<S> {
     /// Creates a new [`MeetingCounts`] table with a fixed `ticket_budget` and a
     /// symmetric containment threshold (`0.1..=0.99`) for snapping repeat visits to the
     /// same `Conflu`.
@@ -81,8 +81,8 @@ impl MeetingCounts {
     /// Records meeting `peer_id` inside `conflu`, snapping to an existing [`ConfluKey`] for
     /// that peer if symmetric containment meets `match_threshold`, and running lottery decay
     /// whenever `total_tickets > ticket_budget`.
-    pub fn record_meeting(&mut self, peer_id: u64, conflu: &FracMinHashId) {
-        let candidate_key = TruncatedFmhId::from_sketch(conflu, PrecisionTier::Bits64);
+    pub fn record_meeting(&mut self, peer_id: u64, conflu: &S) {
+        let candidate_key = conflu.truncate(PrecisionTier::Bits64);
 
         let target_key = self
             .counts
@@ -125,7 +125,7 @@ impl MeetingCounts {
         }
 
         let mut target = self.rng.gen_range(self.total_tickets);
-        let mut winner: Option<(u64, ConfluKey)> = None;
+        let mut winner: Option<(u64, ConfluKey<S>)> = None;
 
         'outer: for (&node_id, conflu_map) in &self.counts {
             for (&conflu_key, &count) in conflu_map {
@@ -162,7 +162,7 @@ impl MeetingCounts {
 
     /// Returns candidate `(ConfluKey, empirical_weight)` pairs where `peer_id` has been met,
     /// with weights normalized to sum to `1.0`.
-    pub fn candidate_conflus_for_peer(&self, peer_id: u64) -> Vec<(ConfluKey, f64)> {
+    pub fn candidate_conflus_for_peer(&self, peer_id: u64) -> Vec<(ConfluKey<S>, f64)> {
         let Some(peer_map) = self.counts.get(&peer_id) else {
             return Vec::new();
         };
@@ -178,8 +178,8 @@ impl MeetingCounts {
     }
 
     /// Estimates the direct probability of encountering `peer_id` at `conflu_key`, combining
-    /// empirical `MeetingCounts` history with FracMinHash point membership as a fallback.
-    pub fn meeting_likelihood(&self, peer_id: u64, conflu_key: &ConfluKey) -> f64 {
+    /// empirical `MeetingCounts` history with sketch point membership as a fallback.
+    pub fn meeting_likelihood(&self, peer_id: u64, conflu_key: &ConfluKey<S>) -> f64 {
         let history = self.candidate_conflus_for_peer(peer_id);
         let empirical = history
             .iter()
@@ -204,23 +204,23 @@ impl MeetingCounts {
 
 /// A single hop inside a multi-hop pheromone trail.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PheromoneHop {
-    /// Distance-truncated FracMinHash identifier of the `Conflu` at this hop.
-    pub conflu: TruncatedFmhId,
+pub struct PheromoneHop<S: ConfluSketch> {
+    /// Distance-truncated identifier of the `Conflu` at this hop.
+    pub conflu: ConfluKey<S>,
     /// Transition likelihood along this hop in `(0.0, 1.0]`.
     pub likelihood: f64,
 }
 
 /// Ordered sequence of `Conflu` encounters (`C_0 -> C_1 -> ... -> C_tail`).
 #[derive(Debug, Clone, PartialEq)]
-pub struct PheromoneTrail {
+pub struct PheromoneTrail<S: ConfluSketch> {
     /// Hops ordered from oldest (`0`) to most recent (`len - 1`).
-    pub hops: Vec<PheromoneHop>,
+    pub hops: Vec<PheromoneHop<S>>,
 }
 
-impl PheromoneTrail {
+impl<S: ConfluSketch> PheromoneTrail<S> {
     /// Wraps a sequence of [`PheromoneHop`]s into a [`PheromoneTrail`].
-    pub fn new(hops: Vec<PheromoneHop>) -> Self {
+    pub fn new(hops: Vec<PheromoneHop<S>>) -> Self {
         Self { hops }
     }
 
@@ -248,14 +248,14 @@ impl PheromoneTrail {
 /// Directed contact graph of `Conflu` transitions learned from local movements and
 /// backward-matched pheromone trails.
 #[derive(Debug, Clone)]
-pub struct ConfluGraph {
+pub struct ConfluGraph<S: ConfluSketch> {
     /// Directed edge weights: `from_conflu -> (to_conflu -> transition_likelihood)`.
-    pub(super) edges: HashMap<ConfluKey, HashMap<ConfluKey, f64>>,
+    pub(super) edges: HashMap<ConfluKey<S>, HashMap<ConfluKey<S>, f64>>,
     /// Minimum symmetric containment required to snap a `Conflu` onto an existing graph vertex.
     match_threshold: f64,
 }
 
-impl ConfluGraph {
+impl<S: ConfluSketch> ConfluGraph<S> {
     /// Creates an empty [`ConfluGraph`] with the given `match_threshold` (`0.1..=0.99`).
     pub fn new(match_threshold: f64) -> Self {
         Self {
@@ -264,20 +264,20 @@ impl ConfluGraph {
         }
     }
 
-    /// Resolves a [`FracMinHashId`] to an existing canonical [`ConfluKey`] (`Bits64`) in the
+    /// Resolves a sketch `S` to an existing canonical [`ConfluKey`] (`Bits64`) in the
     /// graph if symmetric containment meets `match_threshold`, or inserts a new `Bits64` key.
-    pub fn resolve_or_insert_key(&mut self, sketch: &FracMinHashId) -> ConfluKey {
-        let candidate = TruncatedFmhId::from_sketch(sketch, PrecisionTier::Bits64);
+    pub fn resolve_or_insert_key(&mut self, sketch: &S) -> ConfluKey<S> {
+        let candidate = sketch.truncate(PrecisionTier::Bits64);
         self.resolve_or_insert_truncated(&candidate)
     }
 
-    /// Resolves a wire-quantized [`TruncatedFmhId`] (at any precision tier) against existing
+    /// Resolves a wire-quantized [`ConfluKey`] (at any precision tier) against existing
     /// graph vertices, inserting `query` at its observed [`PrecisionTier`] if none matches.
     ///
     /// Keeping vertices at their true observed precision ensures later queries compare at
     /// `min(stored.tier, query.tier)` rather than treating rehydrated midpoint bits as exact.
-    pub fn resolve_or_insert_truncated(&mut self, query: &TruncatedFmhId) -> ConfluKey {
-        let mut best: Option<(ConfluKey, f64)> = None;
+    pub fn resolve_or_insert_truncated(&mut self, query: &ConfluKey<S>) -> ConfluKey<S> {
+        let mut best: Option<(ConfluKey<S>, f64)> = None;
 
         for (&src, dsts) in &self.edges {
             let sim = src.symmetric_containment(query);
@@ -302,7 +302,7 @@ impl ConfluGraph {
 
     /// Reinforces a directed transition `from -> to` using an exponential moving average (EMA)
     /// so repeated observations converge smoothly toward `weight` without saturating at `1.0`.
-    pub fn record_transition(&mut self, from: &FracMinHashId, to: &FracMinHashId, weight: f64) {
+    pub fn record_transition(&mut self, from: &S, to: &S, weight: f64) {
         let obs = weight.clamp(0.0, 1.0);
         if obs <= 0.0 {
             return;
@@ -324,9 +324,9 @@ impl ConfluGraph {
     }
 
     /// Returns the learned transition weight for `from -> to` if present in the graph.
-    pub fn edge_weight(&self, from: &FracMinHashId, to: &FracMinHashId) -> Option<f64> {
-        let from_q = TruncatedFmhId::from_sketch(from, PrecisionTier::Bits64);
-        let to_q = TruncatedFmhId::from_sketch(to, PrecisionTier::Bits64);
+    pub fn edge_weight(&self, from: &S, to: &S) -> Option<f64> {
+        let from_q = from.truncate(PrecisionTier::Bits64);
+        let to_q = to.truncate(PrecisionTier::Bits64);
 
         let src_key = self
             .all_keys()
@@ -357,16 +357,12 @@ impl ConfluGraph {
     /// moving average (EMA).
     ///
     /// Returns the number of hops successfully matched and reinforced in the graph.
-    pub fn ingest_pheromone(
-        &mut self,
-        current_conflu: &FracMinHashId,
-        trail: &PheromoneTrail,
-    ) -> usize {
+    pub fn ingest_pheromone(&mut self, current_conflu: &S, trail: &PheromoneTrail<S>) -> usize {
         let Some(tail_hop) = trail.hops.last() else {
             return 0;
         };
 
-        let current_key = TruncatedFmhId::from_sketch(current_conflu, PrecisionTier::Bits64);
+        let current_key = current_conflu.truncate(PrecisionTier::Bits64);
         if tail_hop.conflu.symmetric_containment(&current_key) < self.match_threshold {
             return 0;
         }
@@ -413,7 +409,7 @@ impl ConfluGraph {
     }
 
     /// Returns all known incoming neighbors `(upstream_key, edge_weight)` pointing into `target`.
-    pub fn incoming_neighbors(&self, target: ConfluKey) -> Vec<(ConfluKey, f64)> {
+    pub fn incoming_neighbors(&self, target: ConfluKey<S>) -> Vec<(ConfluKey<S>, f64)> {
         self.edges
             .iter()
             .filter_map(|(&src, dsts)| dsts.get(&target).map(|&w| (src, w)))
@@ -421,7 +417,7 @@ impl ConfluGraph {
     }
 
     /// Returns all outgoing neighbors `(downstream_key, edge_weight)` reachable from `src`.
-    pub fn outgoing_neighbors(&self, src: ConfluKey) -> Vec<(ConfluKey, f64)> {
+    pub fn outgoing_neighbors(&self, src: ConfluKey<S>) -> Vec<(ConfluKey<S>, f64)> {
         self.edges
             .get(&src)
             .map(|dsts| dsts.iter().map(|(&d, &w)| (d, w)).collect())
@@ -441,7 +437,7 @@ impl ConfluGraph {
     }
 
     /// Returns all unique [`ConfluKey`] vertices currently present in the graph.
-    pub fn all_keys(&self) -> HashSet<ConfluKey> {
+    pub fn all_keys(&self) -> HashSet<ConfluKey<S>> {
         let mut keys = HashSet::new();
         for (&src, dsts) in &self.edges {
             keys.insert(src);
@@ -454,10 +450,10 @@ impl ConfluGraph {
     /// filtering out candidates below `min_likelihood`.
     pub fn score_target_conflus(
         &self,
-        target: &RoutingTarget<'_>,
-        meetings: &MeetingCounts,
+        target: &RoutingTarget<'_, S>,
+        meetings: &MeetingCounts<S>,
         min_likelihood: f64,
-    ) -> HashMap<ConfluKey, f64> {
+    ) -> HashMap<ConfluKey<S>, f64> {
         let mut scores = HashMap::new();
 
         for key in self.all_keys() {
@@ -473,7 +469,7 @@ impl ConfluGraph {
                     direct.max(empirical)
                 }
                 RoutingTarget::Clique(clique) => {
-                    let clique_q = TruncatedFmhId::from_sketch(&clique.sketch, key.tier);
+                    let clique_q = clique.sketch.truncate(key.tier());
                     let containment = clique_q.containment(&key);
                     let prob_one = clique.prob_at_least_one_in_truncated(&key, 1.0);
                     (containment * prob_one).sqrt()
@@ -497,15 +493,15 @@ impl ConfluGraph {
     ///      surplus `(belief[u] - init_val[u]) * edge_w * penalty` to prevent echo feedback.
     pub fn compute_reachability_from(
         &self,
-        root: ConfluKey,
+        root: ConfluKey<S>,
         cfg: &RoutingConfig,
-    ) -> HashMap<ConfluKey, f64> {
-        let mut init_val: HashMap<ConfluKey, f64> = HashMap::new();
-        let mut spt_parent: HashMap<ConfluKey, ConfluKey> = HashMap::new();
+    ) -> HashMap<ConfluKey<S>, f64> {
+        let mut init_val: HashMap<ConfluKey<S>, f64> = HashMap::new();
+        let mut spt_parent: HashMap<ConfluKey<S>, ConfluKey<S>> = HashMap::new();
         let mut heap = BinaryHeap::new();
 
         init_val.insert(root, 1.0);
-        heap.push(HeapEntry {
+        heap.push(HeapEntry::<S> {
             prob: 1.0,
             node: root,
         });
@@ -533,10 +529,10 @@ impl ConfluGraph {
         let mut belief = init_val.clone();
         let penalty = cfg.non_spt_penalty.clamp(0.0, 1.0);
 
-        let mut order: Vec<(ConfluKey, f64)> = init_val.iter().map(|(&k, &v)| (k, v)).collect();
+        let mut order: Vec<(ConfluKey<S>, f64)> = init_val.iter().map(|(&k, &v)| (k, v)).collect();
         order.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal));
 
-        let mut sent_on_edge: HashMap<(ConfluKey, ConfluKey), f64> = HashMap::new();
+        let mut sent_on_edge: HashMap<(ConfluKey<S>, ConfluKey<S>), f64> = HashMap::new();
 
         for _iter in 0..cfg.bp_iterations {
             for &(u, u_init) in &order {
@@ -581,11 +577,11 @@ impl ConfluGraph {
     pub fn evaluate_node_bid(
         &mut self,
         node_id: u64,
-        active_conflu: Option<&FracMinHashId>,
-        target: &RoutingTarget<'_>,
-        meetings: &MeetingCounts,
+        active_conflu: Option<&S>,
+        target: &RoutingTarget<'_, S>,
+        meetings: &MeetingCounts<S>,
         cfg: &RoutingConfig,
-    ) -> CarrierBid {
+    ) -> CarrierBid<S> {
         let target_scores = self.score_target_conflus(target, meetings, cfg.min_target_likelihood);
         if target_scores.is_empty() {
             return CarrierBid {
@@ -595,7 +591,7 @@ impl ConfluGraph {
             };
         }
 
-        let mut entry_conflus: Vec<(ConfluKey, f64)> = Vec::new();
+        let mut entry_conflus: Vec<(ConfluKey<S>, f64)> = Vec::new();
         if let Some(curr) = active_conflu {
             let k = self.resolve_or_insert_key(curr);
             entry_conflus.push((k, 1.0));
@@ -633,9 +629,9 @@ impl ConfluGraph {
     /// `holder_score + handoff_margin`, or returns `None` if the current holder should retain it.
     pub fn select_best_carrier(
         holder_id: u64,
-        bids: &[CarrierBid],
+        bids: &[CarrierBid<S>],
         handoff_margin: f64,
-    ) -> Option<CarrierBid> {
+    ) -> Option<CarrierBid<S>> {
         let holder_score = bids
             .iter()
             .find(|b| b.peer_id == holder_id)

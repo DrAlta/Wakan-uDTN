@@ -1,4 +1,4 @@
-use std::{collections::HashMap, i32, rc::Rc};
+use std::{collections::HashMap, rc::Rc};
 
 use ordered_f32::OrderedF32;
 use qol::logy;
@@ -23,12 +23,11 @@ pub struct WakamSim<P, N: WirelessNode<P, C>, C> {
         ReceiverNodeId,
         ScheduledReceptionTime,
         Rc<P>,
-        Radio,
     )>,
 }
 impl<
         P: std::fmt::Debug + Ord + PartialOrd + Eq + PartialEq,
-        N: WirelessNode<P, C> + Ord + PartialOrd + Eq + PartialEq,
+        N: WirelessNode<P, C> + Radio<P, 0> + Ord + PartialOrd + Eq + PartialEq,
         C,
     > WakamSim<P, N, C>
 {
@@ -40,7 +39,7 @@ impl<
         } = self;
 
         // Create an empty queues of packets arriving for each node.
-        let mut queues: HashMap<NodeId, Vec<(Time, Rc<P>, Radio)>> = graph
+        let mut queues: HashMap<NodeId, Vec<(Time, Rc<P>)>> = graph
             .get_node_ids()
             .map(|node_id| (node_id.clone(), Vec::new()))
             .collect();
@@ -57,14 +56,14 @@ impl<
             };
             // Sort receptions by scheduled time, in descending order (to pop earliest last).
             scheduled_receptions.sort_by(
-                |(_a_transmitter, _a_receiver, a_time, _a_packet, _a_radio),
-                 (_b_transmitter, _b_receiver, b_time, _b_packet, _b_radio)| {
+                |(_a_transmitter, _a_receiver, a_time, _a_packet),
+                 (_b_transmitter, _b_receiver, b_time, _b_packet)| {
                     b_time.cmp(a_time)
                 },
             );
 
             // Peek at the last item (earliest time due to sort order).
-            let Some((_transmitter, _receiver, recieved_time, _packet, _radio)) =
+            let Some((_transmitter, _receiver, recieved_time, _packet)) =
                 scheduled_receptions.last()
             else {
                 logy!(
@@ -88,10 +87,9 @@ impl<
             };
 
             // Pop the reception and add it to the receiver's queue.
-            let (_transmitter, receiver, recieved_time, shared_packet, radio) =
-                scheduled_receptions
-                    .pop()
-                    .expect("we checked that is had an item so it shoulf still be there");
+            let (_transmitter, receiver, recieved_time, shared_packet) = scheduled_receptions
+                .pop()
+                .expect("we checked that is had an item so it shoulf still be there");
             let Some(queue) = queues.get_mut(&receiver) else {
                 logy!(
                     "error",
@@ -99,7 +97,7 @@ impl<
                 );
                 continue;
             };
-            queue.push((recieved_time, shared_packet, radio));
+            queue.push((recieved_time, shared_packet));
         }
         logy!("trace-wakan-sim", "now: {time}, next:{next_reception:?}");
 
@@ -139,7 +137,6 @@ impl<
             for Transmission {
                 when: scheduled_transmission_time,
                 packet,
-                radio: _,
             } in new_transmissions
             {
                 let Some(neighbor_ids) = graph.outbound_neighbor_ids(&receiver) else {
@@ -164,7 +161,6 @@ impl<
                         neighbor_id.clone(),
                         recieved_time,
                         shared_packet.clone(),
-                        0.into(),
                     ))
                 }
             }

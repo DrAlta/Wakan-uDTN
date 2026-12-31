@@ -1,9 +1,9 @@
-//! Opportunistic Contact Forging (OCF) dual-radio router backed by [`FracMinHashId`].
+//! Opportunistic Contact Forging (OCF) dual-radio router backed by [`ConfluSketch`].
 //!
 //! Coordinates a low-power, long-range LoRa control plane with an on-demand, high-bandwidth
 //! Wi-Fi data/mule plane:
 //! - Discovers emergent `Conflu` gatherings and pub/sub `Clique` communities via
-//!   [`ConfluSession`] and adaptive [`FracMinHashId`] set sketches.
+//!   [`ConfluSession`] and adaptive [`ConfluSketch`] set/spatial sketches.
 //! - Propagates distance-truncated [`PheromoneTrail`] beacons to build a backward-chained
 //!   [`ConfluGraph`] with bounded [`MeetingCounts`] encounter memory.
 //! - Negotiates cooperative carrier bids (`BundleAnnounce` / `BidReply`) or proactive
@@ -14,10 +14,10 @@ use std::collections::{HashMap, HashSet};
 use qol::logy;
 
 use crate::wakan::modules::conflu::{
-    CarrierBid, CliqueState, ConfluGraph, ConfluKey, ConfluSession, LeaveOutcome, MeetingCounts,
-    PheromoneHop, PheromoneTrail, RoutingTarget, SettleOutcome,
+    CarrierBid, CliqueState, ConfluGraph, ConfluKey, ConfluSession, ConfluSketch, LeaveOutcome,
+    MeetingCounts, PheromoneHop, PheromoneTrail, PrecisionTier, RoutingTarget, SettleOutcome,
+    TruncatedConfluKey,
 };
-use crate::wakan::modules::frac_min_hash::{FracMinHashId, PrecisionTier, TruncatedFmhId};
 use crate::wakan::modules::ocf::{
     BundleTarget, OcfBundle, OcfConfig, OcfControlPlanePacket, OcfMulePacket,
 };
@@ -36,42 +36,42 @@ struct ForgedWindow {
 
 /// Opportunistic Contact Forging (OCF) dual-radio router.
 ///
-/// Combines emergent `Conflu` / `Clique` set discovery ([`FracMinHashId`]) with dual-radio
+/// Combines emergent `Conflu` / `Clique` set discovery ([`ConfluSketch`]) with dual-radio
 /// scheduling: LoRa negotiates paths and forges contacts on demand, while Wi-Fi wakes
 /// strictly to transfer negotiated bundles.
 #[derive(Debug, Clone)]
-pub struct OcfRouter {
+pub struct OcfRouter<S: ConfluSketch> {
     /// Simulator-level node identifier.
     id: NodeId,
-    /// 64-bit numeric node identifier used in FracMinHash sketches and routing tables.
+    /// 64-bit numeric node identifier used in sketches and routing tables.
     id_u64: u64,
     /// Router protocol and radio timing configuration.
     cfg: OcfConfig,
 
     // Topological clustering & pub/sub communities
-    session: ConfluSession,
-    last_finalized_conflu: Option<FracMinHashId>,
-    conflu_trail: Vec<FracMinHashId>,
-    cliques: HashMap<u32, CliqueState>,
+    session: ConfluSession<S>,
+    last_finalized_conflu: Option<S>,
+    conflu_trail: Vec<S>,
+    cliques: HashMap<u32, CliqueState<S>>,
     active_topic_peers: HashMap<u32, HashSet<u64>>,
     local_subscriptions: HashSet<u32>,
 
     // Empirical encounter memory & backward-chained contact graph
-    meetings: MeetingCounts,
-    graph: ConfluGraph,
+    meetings: MeetingCounts<S>,
+    graph: ConfluGraph<S>,
 
     // Active neighborhood tracking (`peer_u64 -> last_seen`)
     active_peers: HashMap<u64, Time>,
     peer_node_ids: HashMap<u64, NodeId>,
 
     // Bundle storage & delivery suppression
-    bundles: HashMap<u64, OcfBundle>,
+    bundles: HashMap<u64, OcfBundle<S>>,
     delivered: HashSet<u64>,
     next_bundle_id: u64,
     relayed_bundles: HashSet<u64>,
 
     // Cooperative bidding & forged Wi-Fi rendezvous windows
-    collected_bids: HashMap<u64, Vec<CarrierBid>>,
+    collected_bids: HashMap<u64, Vec<CarrierBid<S>>>,
     announced_this_epoch: HashSet<u64>,
     forged_windows: HashMap<u64, ForgedWindow>,
 
@@ -80,7 +80,7 @@ pub struct OcfRouter {
     next_evaporate: Time,
 }
 
-impl OcfRouter {
+impl<S: ConfluSketch> OcfRouter<S> {
     /// Creates a new [`OcfRouter`] for node `(id, id_u64)` using `cfg`.
     pub fn new(id: NodeId, id_u64: u64, cfg: OcfConfig) -> Self {
         Self {
@@ -120,17 +120,13 @@ impl OcfRouter {
         now: Time,
         target: BundleTarget,
         size_bytes: usize,
-    ) -> OcfBundle {
+    ) -> OcfBundle<S> {
         let id = (self.id_u64 << 32) | (self.next_bundle_id & 0xFFFF_FFFF);
         self.next_bundle_id += 1;
 
-        let initial_custodians = FracMinHashId::from_nodes([self.id_u64])
-            .map(|s| TruncatedFmhId::from_sketch(&s, PrecisionTier::Bits64))
-            .unwrap_or(TruncatedFmhId {
-                tier: PrecisionTier::Bits64,
-                len: 0,
-                slots: [0; 4],
-            });
+        let initial_custodians = S::from_nodes([self.id_u64])
+            .map(|s| s.truncate(PrecisionTier::Bits64))
+            .unwrap_or_else(|| S::Truncated::empty(PrecisionTier::Bits64));
 
         let bundle = OcfBundle {
             id,
@@ -156,12 +152,12 @@ impl OcfRouter {
     pub fn tick(
         &mut self,
         now: Time,
-        incoming_control: Vec<OcfControlPlanePacket>,
-        incoming_mule: Vec<OcfMulePacket>,
+        incoming_control: Vec<OcfControlPlanePacket<S>>,
+        incoming_mule: Vec<OcfMulePacket<S>>,
         visible_lora_peers: &HashSet<NodeId>,
     ) -> (
-        Vec<Transmission<OcfControlPlanePacket>>,
-        Vec<Transmission<OcfMulePacket>>,
+        Vec<Transmission<OcfControlPlanePacket<S>>>,
+        Vec<Transmission<OcfMulePacket<S>>>,
     ) {
         let mut ctrl_out = Vec::new();
         let mut mule_out = Vec::new();
@@ -251,7 +247,7 @@ impl OcfRouter {
     }
 
     /// Computes this node's cooperative [`CarrierBid`] score for delivering `target`.
-    fn compute_bid_for_target(&mut self, target: &BundleTarget) -> CarrierBid {
+    fn compute_bid_for_target(&mut self, target: &BundleTarget) -> CarrierBid<S> {
         let active_conflu = self.current_or_last_conflu();
         match target {
             BundleTarget::Node(dst) => self.graph.evaluate_node_bid(
@@ -294,7 +290,7 @@ impl OcfRouter {
 
     /// Records a finalized `Conflu` transition into [`ConfluGraph`], updates [`MeetingCounts`],
     /// flushes observed topic subscribers into [`CliqueState`], and resets epoch bidding state.
-    fn finalize_conflu_epoch(&mut self, conflu_id: FracMinHashId) {
+    fn finalize_conflu_epoch(&mut self, conflu_id: S) {
         if let Some(ref prev) = self.last_finalized_conflu {
             self.graph.record_transition(prev, &conflu_id, 0.5);
         }
@@ -324,7 +320,7 @@ impl OcfRouter {
                 continue;
             }
             let k = peers.len();
-            if let Some(sample_sketch) = FracMinHashId::from_nodes(peers.into_iter()) {
+            if let Some(sample_sketch) = S::from_nodes(peers.into_iter()) {
                 self.cliques
                     .entry(topic)
                     .and_modify(|c| c.observe(&sample_sketch, k))
@@ -336,12 +332,12 @@ impl OcfRouter {
         self.collected_bids.clear();
     }
 
-    /// Builds a [`FracMinHashId`] for the currently active neighborhood (when at least one
+    /// Builds a sketch `S` for the currently active neighborhood (when at least one
     /// neighbor is present) or falls back to `last_finalized_conflu`.
-    fn current_or_last_conflu(&self) -> Option<FracMinHashId> {
+    fn current_or_last_conflu(&self) -> Option<S> {
         if !self.active_peers.is_empty() {
             let members = std::iter::once(self.id_u64).chain(self.active_peers.keys().copied());
-            FracMinHashId::from_nodes(members)
+            S::from_nodes(members)
         } else {
             self.last_finalized_conflu.clone()
         }
@@ -349,7 +345,7 @@ impl OcfRouter {
 
     /// Serializes `conflu_trail` into a distance-truncated [`PheromoneTrail`] using learned
     /// transition weights from [`ConfluGraph`] (`0.5` fallback for newly recorded hops).
-    fn build_outgoing_trail(&self) -> PheromoneTrail {
+    fn build_outgoing_trail(&self) -> PheromoneTrail<S> {
         let mut hops = Vec::with_capacity(self.conflu_trail.len());
         for (idx, sketch) in self.conflu_trail.iter().enumerate() {
             let likelihood = if idx == 0 {
@@ -360,7 +356,7 @@ impl OcfRouter {
                     .unwrap_or(0.5)
             };
             hops.push(PheromoneHop {
-                conflu: TruncatedFmhId::from_sketch(sketch, PrecisionTier::Bits64),
+                conflu: sketch.truncate(PrecisionTier::Bits64),
                 likelihood,
             });
         }
@@ -372,20 +368,20 @@ impl OcfRouter {
     /// reaching *at least one* subscriber to seed gossip meets `forge_threshold`.
     ///
     /// Skips bundles already delivered, currently awaiting a forged Wi-Fi rendezvous, or whose
-    /// 8-byte `visited_custodians` FracMinHash sketch already contains `peer_u64` (preventing
-    /// ping-pong relays and multi-hop cycles without extra control-plane overhead).
+    /// 8-byte `visited_custodians` sketch already contains `peer_u64` (preventing ping-pong
+    /// relays and multi-hop cycles without extra control-plane overhead).
     fn evaluate_beacon_trail_for_topics(
         &mut self,
         now: Time,
         peer_u64: u64,
-        trail: &PheromoneTrail,
-        ctrl_out: &mut Vec<Transmission<OcfControlPlanePacket>>,
+        trail: &PheromoneTrail<S>,
+        ctrl_out: &mut Vec<Transmission<OcfControlPlanePacket<S>>>,
     ) {
         if trail.hops.is_empty() || self.bundles.is_empty() {
             return;
         }
 
-        let trail_conflus: Vec<(ConfluKey, TruncatedFmhId, f64)> = trail
+        let trail_conflus: Vec<(ConfluKey<S>, ConfluKey<S>, f64)> = trail
             .hops
             .iter()
             .map(|hop| {
@@ -439,8 +435,8 @@ impl OcfRouter {
     fn handle_control_packet(
         &mut self,
         now: Time,
-        pkt: OcfControlPlanePacket,
-        ctrl_out: &mut Vec<Transmission<OcfControlPlanePacket>>,
+        pkt: OcfControlPlanePacket<S>,
+        ctrl_out: &mut Vec<Transmission<OcfControlPlanePacket<S>>>,
     ) {
         match pkt {
             OcfControlPlanePacket::LoRaBeacon {
@@ -570,9 +566,9 @@ impl OcfRouter {
     fn handle_mule_packet(
         &mut self,
         now: Time,
-        pkt: OcfMulePacket,
-        ctrl_out: &mut Vec<Transmission<OcfControlPlanePacket>>,
-        mule_out: &mut Vec<Transmission<OcfMulePacket>>,
+        pkt: OcfMulePacket<S>,
+        ctrl_out: &mut Vec<Transmission<OcfControlPlanePacket<S>>>,
+        mule_out: &mut Vec<Transmission<OcfMulePacket<S>>>,
     ) {
         match pkt {
             OcfMulePacket::WiFiData {
@@ -652,7 +648,7 @@ impl OcfRouter {
     fn drive_cooperative_forging(
         &mut self,
         now: Time,
-        ctrl_out: &mut Vec<Transmission<OcfControlPlanePacket>>,
+        ctrl_out: &mut Vec<Transmission<OcfControlPlanePacket<S>>>,
     ) {
         if self.active_peers.is_empty() {
             return;
@@ -694,7 +690,7 @@ impl OcfRouter {
             // contact with the winning carrier
             if let Some(bids) = self.collected_bids.get(&bid) {
                 let bundle_ref = &self.bundles[&bid];
-                let eligible_bids: Vec<CarrierBid> = bids
+                let eligible_bids: Vec<CarrierBid<S>> = bids
                     .iter()
                     .copied()
                     .filter(|b| {
@@ -703,7 +699,7 @@ impl OcfRouter {
                     .collect();
 
                 if eligible_bids.len() >= 2 {
-                    if let Some(winner) = ConfluGraph::select_best_carrier(
+                    if let Some(winner) = ConfluGraph::<S>::select_best_carrier(
                         self.id_u64,
                         &eligible_bids,
                         self.cfg.routing.handoff_margin,
@@ -727,7 +723,11 @@ impl OcfRouter {
     }
 
     /// Emits `WiFiData` frames on the Mule Plane for all confirmed forged contact windows.
-    fn drive_wifi_transfers(&mut self, now: Time, mule_out: &mut Vec<Transmission<OcfMulePacket>>) {
+    fn drive_wifi_transfers(
+        &mut self,
+        now: Time,
+        mule_out: &mut Vec<Transmission<OcfMulePacket<S>>>,
+    ) {
         for (&bid, win) in &self.forged_windows {
             if !win.wifi_ready {
                 continue;
@@ -750,10 +750,11 @@ impl OcfRouter {
         now: Time,
         peer_u64: u64,
         bundle_id: u64,
-        target_conflu: Option<ConfluKey>,
-        ctrl_out: &mut Vec<Transmission<OcfControlPlanePacket>>,
+        target_conflu: Option<ConfluKey<S>>,
+        ctrl_out: &mut Vec<Transmission<OcfControlPlanePacket<S>>>,
     ) {
-        logy!("debug", 
+        logy!(
+            "debug",
             "[t={now} node={}] forge_contact: peer={peer_u64}, bundle_id={bundle_id}, target_conflu={target_conflu:?}, expires_at={}",
             self.id_u64,
             now + self.cfg.rendezvous_ttl

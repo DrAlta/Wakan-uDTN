@@ -9,5 +9,6 @@ pub use ocf_mule_packet::{OcfBundle, OcfMulePacket};
 mod ocf_router;
 pub use ocf_router::OcfRouter;
 
+#[cfg(feature = "frac_min_hash")]
 #[cfg(test)]
-mod tests;
+mod frac_min_hash_tests;

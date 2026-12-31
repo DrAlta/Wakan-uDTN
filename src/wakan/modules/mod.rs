@@ -14,5 +14,6 @@ pub mod lahar_routing;
 pub mod ocf;
 #[cfg(feature = "prophet")]
 pub mod prophet;
+#[cfg(feature = "rwrr")]
 pub mod rwrr;
 //pub mod toroidal_dist_id;

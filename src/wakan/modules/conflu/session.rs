@@ -1,42 +1,149 @@
 //! Adaptive session tracking for `Conflu` gatherings and traveling-party transitions.
 //!
 //! Uses a zero-config Welford online inter-arrival window to group simultaneous beacon
-//! arrivals into waves and [`FracMinHashId`] set containment to detect departures and
+//! arrivals into waves and [`ConfluSketch`] set containment to detect departures and
 //! arrivals into new gatherings.
 
 use std::collections::HashSet;
+use std::hash::Hash;
 
-use crate::wakan::modules::frac_min_hash::FracMinHashId;
+/// Distance-adaptive bit precision tiers for LoRa wire transmission (`8B`, `6B`, `4B`, `2B`).
+///
+/// Ordered from coarsest (`Bits16`) to finest (`Bits64`) so `Bits16 < Bits32 < Bits48 < Bits64`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PrecisionTier {
+    /// 16 bits total (2 slots × 8 bits = 2 bytes; `14+` hops).
+    Bits16,
+    /// 32 bits total (4 slots × 8 bits = 4 bytes; `6..=13` hops).
+    Bits32,
+    /// 48 bits total (4 slots × 12 bits = 6 bytes; `2..=5` hops).
+    Bits48,
+    /// 64 bits total (4 slots × 16 bits = 8 bytes; `0..=1` hops).
+    Bits64,
+}
+
+impl PrecisionTier {
+    /// Number of hash fingerprint slots carried in this tier (`4` or `2`).
+    #[inline]
+    pub const fn slot_count(self) -> usize {
+        match self {
+            PrecisionTier::Bits64 | PrecisionTier::Bits48 | PrecisionTier::Bits32 => 4,
+            PrecisionTier::Bits16 => 2,
+        }
+    }
+
+    /// Number of most-significant hash bits stored per slot (`16`, `12`, or `8`).
+    #[inline]
+    pub const fn bits_per_slot(self) -> u8 {
+        match self {
+            PrecisionTier::Bits64 => 16,
+            PrecisionTier::Bits48 => 12,
+            PrecisionTier::Bits32 | PrecisionTier::Bits16 => 8,
+        }
+    }
+
+    /// Total wire size in bytes (`8`, `6`, `4`, or `2`).
+    #[inline]
+    pub const fn byte_len(self) -> usize {
+        (self.slot_count() * (self.bits_per_slot() as usize)) / 8
+    }
+
+    /// Selects the appropriate precision tier for a given hop distance.
+    pub const fn for_hop_distance(hops: usize) -> Self {
+        match hops {
+            0..=1 => PrecisionTier::Bits64,
+            2..=5 => PrecisionTier::Bits48,
+            6..=13 => PrecisionTier::Bits32,
+            _ => PrecisionTier::Bits16,
+        }
+    }
+}
+
+/// Wire-quantized, hashable Conflu key used in `ConfluGraph`, `MeetingCounts`,
+/// `PheromoneHop`, and `OcfBundle::visited_custodians`.
+pub trait TruncatedConfluKey: Copy + Eq + Hash + std::fmt::Debug {
+    /// Full-precision sketch type this key rehydrates into.
+    type Full: ConfluSketch<Truncated = Self>;
+
+    /// Constructs an empty quantized key at `tier` (used as a zero-custodian fallback).
+    fn empty(tier: PrecisionTier) -> Self;
+
+    /// Precision tier of this quantized key.
+    fn tier(&self) -> PrecisionTier;
+
+    /// Down-truncates this key to a coarser precision tier for multi-hop LoRa trails.
+    fn truncate_to(&self, tier: PrecisionTier) -> Self;
+
+    /// Rehydrates this quantized key back into a full sketch for membership/cardinality queries.
+    fn rehydrate(&self) -> Self::Full;
+
+    /// Asymmetric containment $\hat{C}(\text{self} \subseteq \text{other}) \in [0.0, 1.0]$.
+    fn containment(&self, other: &Self) -> f64;
+
+    /// Symmetric similarity / overlap $\in [0.0, 1.0]$ for snapping keys onto graph vertices.
+    fn symmetric_containment(&self, other: &Self) -> f64;
+}
+
+/// Full-precision neighborhood/community sketch backing `ConfluSession`, `CliqueState`,
+/// `ConfluGraph`, and `OcfRouter`.
+pub trait ConfluSketch: Clone + PartialEq + std::fmt::Debug {
+    /// Associated wire-quantized key type (e.g., `TruncatedFmhId` or `TruncatedDistId`).
+    type Truncated: TruncatedConfluKey<Full = Self>;
+
+    /// Constructs a sketch from an iterator of 64-bit node IDs (returns `None` if empty).
+    fn from_nodes<I: IntoIterator<Item = u64>>(nodes: I) -> Option<Self>;
+
+    /// Returns `true` if the sketch contains no elements.
+    fn is_empty(&self) -> bool;
+
+    /// Estimated number of unique nodes represented by this sketch.
+    fn estimated_cardinality(&self) -> f64;
+
+    /// Merges `other` into `self` in place (set union or bounding-region merge).
+    fn merge_union(&mut self, other: &Self);
+
+    /// Asymmetric containment $\hat{C}(\text{self} \subseteq \text{other}) \in [0.0, 1.0]$.
+    fn containment(&self, other: &Self) -> f64;
+
+    /// Point membership test:
+    /// - `Some(true)`: definitely present
+    /// - `Some(false)`: definitely absent
+    /// - `None`: probabilistic / indeterminate
+    fn contains_node(&self, node_id: u64) -> Option<bool>;
+
+    /// Quantizes this sketch into its wire-compact `Truncated` representation at `tier`.
+    fn truncate(&self, tier: PrecisionTier) -> Self::Truncated;
+}
 
 /// Outcome of flushing settled `newbies` after the adaptive arrival window expires.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SettleOutcome {
+pub enum SettleOutcome<S: ConfluSketch> {
     /// No pending newbies to process.
     NoChange,
     /// Initial `Conflu` formed from a solo state, or arriving peers merged into the current party.
     MergedIntoCurrent,
-    /// Newbies represent a distinct gathering: emits the finalized transit [`FracMinHashId`]
+    /// Newbies represent a distinct gathering: emits the finalized transit sketch
     /// of the prior party and transitions the session into the new `Conflu`.
-    EnteredNewConflu(FracMinHashId),
+    EnteredNewConflu(S),
 }
 
 /// Outcome of a peer disconnecting from the current [`ConfluSession`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LeaveOutcome {
+pub enum LeaveOutcome<S: ConfluSketch> {
     /// The disconnected peer left the meeting spot; the local node remains in the same `Conflu`.
     PeerDeparted,
-    /// The local node left the meeting spot behind; emits the finalized [`FracMinHashId`] of
+    /// The local node left the meeting spot behind; emits the finalized sketch of
     /// the departed spot and continues with any remaining co-travelers.
-    SelfDeparted(FracMinHashId),
+    SelfDeparted(S),
     /// The last peer disconnected and the local neighborhood is now empty; emits the
-    /// finalized [`FracMinHashId`] of the ended session.
-    SessionEnded(FracMinHashId),
+    /// finalized sketch of the ended session.
+    SessionEnded(S),
 }
 
 /// Tracks active and historical neighborhood peers with a self-calibrating Welford
-/// `newbies` debounce window and [`FracMinHashId`] containment split detection.
+/// `newbies` debounce window and [`ConfluSketch`] containment split detection.
 #[derive(Debug, Clone)]
-pub struct ConfluSession {
+pub struct ConfluSession<S: ConfluSketch> {
     /// Identifier of the local node owning this session.
     self_id: u64,
     /// Established peer IDs currently present in the active `Conflu` or traveling party.
@@ -56,13 +163,13 @@ pub struct ConfluSession {
     delta_m2: f64,
 
     /// Outcome buffered when a late `peer_join` flushes an expired wave prior to `tick()`.
-    deferred_outcome: Option<SettleOutcome>,
+    deferred_outcome: Option<SettleOutcome<S>>,
 
     /// Containment cutoff in `(0.0, 1.0)` for `Conflu` departure and arrival splits.
     departure_threshold: f64,
 }
 
-impl ConfluSession {
+impl<S: ConfluSketch> ConfluSession<S> {
     /// Creates a new [`ConfluSession`] where Welford's inter-arrival state is seeded with
     /// `count = 1` such that `mean + 1 SD == beacon_interval`.
     ///
@@ -150,7 +257,7 @@ impl ConfluSession {
     }
 
     /// Advances the adaptive arrival timer and flushes `newbies` once the wave settles.
-    pub fn tick(&mut self, now: u64) -> SettleOutcome {
+    pub fn tick(&mut self, now: u64) -> SettleOutcome<S> {
         if let Some(outcome) = self.deferred_outcome.take() {
             return outcome;
         }
@@ -193,9 +300,9 @@ impl ConfluSession {
     ///   new session ([`LeaveOutcome::SelfDeparted`]) or ends the session cleanly
     ///   ([`LeaveOutcome::SessionEnded`]) and resets wave timing.
     /// * Otherwise, compares the current `oldbies` sketch against the full-epoch `history`
-    ///   sketch via FracMinHash containment; if containment drops below `departure_threshold`,
+    ///   sketch via [`ConfluSketch::containment`]; if containment drops below `departure_threshold`,
     ///   emits [`LeaveOutcome::SelfDeparted`] and starts a fresh epoch with the remaining party.
-    pub fn peer_leave(&mut self, peer_id: u64) -> LeaveOutcome {
+    pub fn peer_leave(&mut self, peer_id: u64) -> LeaveOutcome<S> {
         if self.newbies.remove(&peer_id) {
             if self.newbies.is_empty() {
                 self.reset_wave_stats();
@@ -259,7 +366,7 @@ impl ConfluSession {
 
     /// Evaluates a settled `newbies` wave to decide whether it merges into the current
     /// `Conflu` or represents entering a distinct gathering.
-    fn flush_settled_newbies(&mut self) -> SettleOutcome {
+    fn flush_settled_newbies(&mut self) -> SettleOutcome<S> {
         if self.newbies.is_empty() {
             return SettleOutcome::NoChange;
         }
@@ -311,12 +418,12 @@ impl ConfluSession {
         }
     }
 
-    /// Builds a [`FracMinHashId`] from a peer set, optionally including `self.self_id`.
-    fn compute_sketch(&self, set: &HashSet<u64>, include_self: bool) -> Option<FracMinHashId> {
+    /// Builds a sketch `S` from a peer set, optionally including `self.self_id`.
+    fn compute_sketch(&self, set: &HashSet<u64>, include_self: bool) -> Option<S> {
         let iter = set
             .iter()
             .copied()
             .chain(include_self.then_some(self.self_id));
-        FracMinHashId::from_nodes(iter)
+        S::from_nodes(iter)
     }
 }

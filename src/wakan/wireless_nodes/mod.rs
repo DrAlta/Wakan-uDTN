@@ -23,12 +23,12 @@ mod local_minimum_cluster_node;
 pub use local_minimum_cluster_node::{
     LocalMinimumClusterConfig, LocalMinimumClusterNode, LocalMinimumClusterPacket,
 };
-//#[cfg(feature = "ocf_node")]
+#[cfg(feature = "ocf_node")]
 mod ocf_node;
-//#[cfg(feature = "ocf_node")]
-pub use ocf_node::OcfNode;
-//#[cfg(feature = "ocf_node")]
+#[cfg(feature = "ocf_node")]
 pub use super::modules::ocf::{OcfControlPlanePacket, OcfMulePacket};
+#[cfg(feature = "ocf_node")]
+pub use ocf_node::OcfNode;
 #[cfg(feature = "scoms_tree_node")]
 pub mod scoms_tree_node1;
 #[cfg(feature = "scoms_tree_node")]

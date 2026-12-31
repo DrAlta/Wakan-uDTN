@@ -32,21 +32,23 @@ impl<
 
 impl<
         P: Ord + PartialEq + Eq + PartialOrd,
-        N: WirelessNode<P, C> + Ord + PartialEq + Eq + PartialOrd,
+        N: WirelessNode<P, C> + Radio<P, 0> + Ord + PartialEq + Eq + PartialOrd,
         C,
     > Graph<P, N, C>
 {
     pub fn tick_node(
         &mut self,
         time: Time,
-        recieved_packets: Vec<(Time, Rc<P>, Radio)>,
+        recieved_packets: Vec<(Time, Rc<P>)>,
         node_id: &NodeId,
     ) -> Result<Vec<Transmission<P>>, String> {
         let node = self
             .nodes
             .get_mut(node_id)
             .ok_or(format!("Failed to get node:{node_id} as mutable."))?;
-        node.wireless_node.tick(time, recieved_packets)
+        node.wireless_node.queue_rx(recieved_packets)?;
+        node.wireless_node.tick(time)?;
+        node.wireless_node.drain_tx()
     }
     // Access a node by its ID
     pub fn get_node(&self, id: &NodeId) -> Option<&Node<P, N, C>> {

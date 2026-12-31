@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use std::collections::{BTreeMap, BTreeSet};
 
 const LEAF_THRESHOLD: usize = 4;
@@ -48,11 +49,7 @@ enum Payload {
         count_right: u8,
     },
     /// Base-case raw ID list for small mismatched spans.
-    IdList {
-        low: u64,
-        high: u64,
-        ids: Vec<u64>,
-    },
+    IdList { low: u64, high: u64, ids: Vec<u64> },
 }
 
 impl Payload {

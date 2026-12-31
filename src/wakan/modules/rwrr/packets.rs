@@ -11,13 +11,7 @@
 //!   2. [`BundolphinData`](RwrrMulePacket::BundolphinData) ("String of Pearls" individual packet stream)
 //!   3. [`PodDespawnAck`](RwrrMulePacket::PodDespawnAck) (Custody commit & selective source despawn)
 
-use crate::{
-    wakan::modules::frac_min_hash::{PrecisionTier, TruncatedFmhId},
-    wakan_sim::{NodeId, Time},
-};
-
-/// Canonical 64-bit (`4 × 16-bit`) FracMinHash identifier indexing `Conflu` vertices.
-pub type ConfluKey = TruncatedFmhId;
+use crate::wakan_sim::{NodeId, Time};
 
 /// A single hop inside a multi-hop pheromone trail advertised during `Conflu` greetings.
 #[derive(Debug, Clone, Copy, PartialEq)]

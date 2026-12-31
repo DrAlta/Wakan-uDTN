@@ -5,11 +5,11 @@ use qol::logy;
 
 use crate::frontends::util::{draw_graph_edges, draw_graph_nodes, draw_parent_visuals};
 use crate::tools::detect_cycles::detect_cycles_with_roots;
-use crate::wakan_sim::{Parent, Time, WakamSim, WirelessNode};
+use crate::wakan_sim::{Parent, Radio, Time, WakamSim, WirelessNode};
 
 pub async fn tick_sim<
     P: std::fmt::Debug + Ord + PartialEq + Eq + PartialOrd,
-    N: WirelessNode<P, C> + Ord + PartialEq + Eq + PartialOrd + Parent,
+    N: WirelessNode<P, C> + Radio<P, 0> + Ord + PartialEq + Eq + PartialOrd + Parent,
     C,
 >(
     arrow_head_size: f32,
