@@ -225,7 +225,7 @@ impl<S: ConfluId> PheromoneTrail<S> {
     }
 
     /// Quantizes each hop according to its distance from the trail's tail (`0..=1 -> 64b`,
-    /// `2..=5 -> 48b`, `6..=13 -> 32b`, `14+ -> 16b`) for compact LoRa transmission.
+    /// `2..=5 -> 48b`, `6..=13 -> 32b`, `14+ -> 16b`) for compact Control Plane transmission.
     pub fn truncate_by_hop_distance(&self) -> Self {
         let len = self.hops.len();
         let hops = self

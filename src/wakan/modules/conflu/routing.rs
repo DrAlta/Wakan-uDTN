@@ -38,7 +38,7 @@ impl Default for RoutingConfig {
     }
 }
 
-/// A peer's cooperative delivery bid announced over the LoRa control plane.
+/// A peer's cooperative delivery bid announced over the control plane.
 #[derive(Debug, PartialEq)]
 pub struct CarrierBid<S: ConfluId> {
     /// 64-bit identifier of the bidding peer.

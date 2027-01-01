@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 use std::hash::Hash;
 
-/// Distance-adaptive bit precision tiers for LoRa wire transmission (`8B`, `6B`, `4B`, `2B`).
+/// Distance-adaptive bit precision tiers for control plane wire transmission (`8B`, `6B`, `4B`, `2B`).
 ///
 /// Ordered from coarsest (`Bits16`) to finest (`Bits64`) so `Bits16 < Bits32 < Bits48 < Bits64`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

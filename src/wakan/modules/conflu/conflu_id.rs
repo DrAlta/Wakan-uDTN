@@ -10,7 +10,7 @@ pub trait TruncatedConfluKey: Copy + Eq + Hash + std::fmt::Debug {
     /// Precision tier of this quantized key.
     fn tier(&self) -> PrecisionTier;
 
-    /// Down-truncates this key to a coarser precision tier for multi-hop LoRa trails.
+    /// Down-truncates this key to a coarser precision tier for multi-hop Conflu trails.
     fn truncate_to(&self, tier: PrecisionTier) -> Self;
 
     /// Rehydrates this quantized key back into a full sketch for membership/cardinality queries.
