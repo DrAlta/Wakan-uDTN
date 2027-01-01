@@ -1,0 +1,359 @@
+Wakan uDTN Working Group                                     M. Protocol
+Wakan-mented for Consideration: 001 Draft 01               December 2026
+Intended status: Experimental
+
+
+         Opportunistic Contact Forging (OCF)
+
+
+Abstract
+This document specifies Opportunistic Contact Forging (OCF), an active
+mobility and dual-radio orchestration protocol layered over
+Opportunistic Conflu Routing (OCR) [draft-wakan-dtn-ocr-01].  Whereas
+OCR passively forwards Bundles along organic encounters between
+mobile nodes ("Mules"), OCF uses a long-range, low-bandwidth Control
+Plane (e.g., LoRa) to actively guide controllable Mules (such as
+autonomous drones, unmanned ground vehicles, or dispatchable
+couriers) to join specific Conflu hubs at scheduled times, bridging
+disconnected Conflu islands and synchronizing temporal intercepts with
+publish/subscribe Cliques.  OCF further governs on-demand wakeup of
+the high-bandwidth Data Plane (e.g., Wi-Fi) strictly during confirmed
+rendezvous windows to preserve node energy and flight endurance.
+Status of This Memo
+This Internet-Draft is submitted in full conformance with the
+provisions of BCP 78 and BCP 79.
+Internet-Drafts are working documents of the Internet Engineering
+Task Force (IETF).  Note that other groups may also distribute
+working documents as Internet-Drafts.
+Internet-Drafts are draft documents valid for a maximum of six months
+and may be updated, replaced, or obsoleted by other documents at any
+time.  It is inappropriate to use Internet-Drafts as reference
+material or to cite them other than as "work in progress."
+Copyright Notice
+Copyright (c) 2026 IETF Trust and the persons identified as the
+document authors.  All rights reserved.
+Table of Contents
+1. Introduction  . . . . . . . . . . . . . . . . . . . . . . . .   2
+2. Conventions and Terminology . . . . . . . . . . . . . . . . .   2
+3. Architecture Overview . . . . . . . . . . . . . . . . . . . .   3
+3.1.  Passive Mules vs. Controllable Mules  . . . . . . . . . .   3
+3.2.  Topological Bridge Forging vs. Temporal Intercepts  . . .   4
+4. Control Plane Discovery and Beaconing . . . . . . . . . . . .   4
+4.1.  LoRaBeacon Format and Uniform ConfluSketch Trails . . . .   4
+4.2.  Optional Kinematic and Spatial Anchor Hints . . . . . . .   5
+5. Forging Demand Generation and Auction Protocol  . . . . . . .   5
+5.1.  Conflu Hub Admission Gate (MIN_CONFLU_SIZE) . . . . . . .   5
+5.2.  Forging Solicit Trigger Conditions (ForgeSolicit) . . . .   5
+5.3.  Controllable Mule Utility Scoring (DroneBid)  . . . . . .   6
+5.4.  Hard Safety Constraints and Return-to-Base Reserve  . . .   6
+5.5.  Mission Commitment and Multi-Drone Rama Converge  . . . .   7
+6. Controllable Mule Flight and Rendezvous Lifecycle . . . . . .   7
+6.1.  Mission State Machine . . . . . . . . . . . . . . . . . .   7
+6.2.  Transit Session Isolation . . . . . . . . . . . . . . . .   8
+7. Dual-Radio Wakeup and Transfer Protocol . . . . . . . . . . .   8
+7.1.  Rendezvous Handshake (ForgeRendezvous / ForgeAck) . . . .   8
+7.2.  Data Plane Transfer and Automatic Radio Sleep . . . . . .   9
+7.3.  Delivery Receipt Suppression  . . . . . . . . . . . . . .   9
+8. Synthetic Edge Reinforcement in ConfluGraph . . . . . . . . .   9
+9. Control and Data Plane Message Catalog  . . . . . . . . . . .  10
+10. Protocol Parameters . . . . . . . . . . . . . . . . . . . . .  11
+11. Security Considerations . . . . . . . . . . . . . . . . . . .  11
+12. IANA Considerations . . . . . . . . . . . . . . . . . . . . .  12
+13. References  . . . . . . . . . . . . . . . . . . . . . . . . .  12
+14. Introduction
+Opportunistic Conflu Routing (OCR) [draft-wakan-dtn-ocr-01] collapses
+dense gatherings of mobile nodes into canonical Conflu hubs and
+routes Bundles across learned commuter transitions.  However, purely
+passive store-carry-forward routing suffers from two structural
+limitations when organic mobility is sparse or partitioned:
+1. Topological Islands: Two active Conflu hubs (Conflu A and
+Conflu B) may have zero passive commuter transitions between them
+(organic(A, B) = 0), stranding Bundles despite long-range Control
+Plane visibility.
+2. Temporal Near-Misses: A passive carrier may depart Conflu A just
+before a high-priority Bundle arrives, introducing an entire
+mobility cycle of latency before the next organic departure.
+Opportunistic Contact Forging (OCF) overcomes both limitations by
+augmenting passive Mules with controllable Mules (such as autonomous
+drones or unmanned ground vehicles) orchestrated over a long-range,
+low-bandwidth Control Plane (e.g., LoRa).  Rather than waiting
+passively for encounters, OCF actively dispatches controllable Mules
+to join designated Conflu hubs, opens short-lived high-bandwidth Data
+Plane windows (e.g., Wi-Fi) strictly upon confirmed rendezvous, and
+reinforces synthetic edges in ConfluGraph without corrupting passive
+commuter statistics.
+2. Conventions and Terminology
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT",
+"SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and
+"OPTIONAL" in this document are to be interpreted as described in
+BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all
+capitals, as shown here.
+This document imports all terminology from [draft-wakan-dtn-ocr-01]
+(Mule, Data Plane, Reticent Edge, Control Plane, Bundle, Bundolphin,
+Conflu, Traveling Party, Rama Incident, Rama Converge, Conflu
+Session, ConfluGraph, and Clique) and defines the following additional
+terms:
+Passive Mule:  A mobile node whose movement is governed by external
+user or mission behavior rather than OCF dispatch commands.
+Controllable Mule:  An actuated mobile node (e.g., autonomous UAV,
+UGV, or surface vessel) capable of accepting OCF navigation
+waypoints to join a target Conflu at a scheduled time.
+Contact Forging:  The coordinated act of guiding a Controllable Mule
+to join a source Conflu and a destination Conflu (or scheduling an
+on-demand Data Plane rendezvous between co-located Mules) to
+create a custody transfer opportunity that would not occur
+passively.
+Forged Window:  A time-bounded Data Plane activation window
+negotiated over the Control Plane, bounded by rendezvous_ttl.
+Return-to-Base (RTB) Reserve:  The minimum energy or endurance
+margin a Controllable Mule MUST retain upon mission completion to
+safely return to a charging or recovery station.
+3. Architecture Overview
+3.1.  Passive Mules vs. Controllable Mules
+OCF operates over a dual-radio architecture on every participating
+node:
+o  Control Plane Radio (LoRa / Reticent Edge): Long-range, low-power,
+low-bitrate radio kept active for periodic discovery beacons,
+Conflu trail dissemination, bundle solicitations, and rendezvous
+handshakes.
+o  Data Plane Radio (Wi-Fi / High-Bandwidth Link): Short-range,
+high-throughput radio kept powered OFF by default and awakened
+strictly during confirmed Forged Windows.
+Passive Mules execute OCR locally and announce stalled or urgent
+Bundles over the Control Plane.  Controllable Mules monitor Control
+Plane traffic, bid on cross-Conflu bridge missions within their
+energy and buffer constraints, and physically transit between Conflus
+to ferry Bundolphins.
+3.2.  Topological Bridge Forging vs. Temporal Intercepts
+OCF supports two complementary forging modes:
+o  Topological Bridge Forging: A Controllable Mule flies from its
+current location to a source hub C_src, joins C_src's Conflu
+Session to ingest queued Bundolphins over Wi-Fi, departs C_src,
+and flies to join a disconnected target hub C_dst.
+o  Temporal Intercept Forging: Using ConfluGraph's learned transition
+probabilities and EMA travel latencies, OCF schedules a
+Controllable Mule to arrive at C_dst shortly before a known
+periodic commuter or pub/sub Clique convenes, minimizing loiter
+energy while guaranteeing subscriber overlap.
+4. Control Plane Discovery and Beaconing
+4.1.  LoRaBeacon Format and Uniform ConfluSketch Trails
+Every node broadcasts a periodic LoRaBeacon every beacon_interval
+(default 5 seconds) containing:
+o  from: 64-bit NodeId of the sender.
+o  subscribed_topics: List of pub/sub TopicIds subscribed by the
+sender.
+o  trail: Ordered sequence of up to MAX_TRAIL_HOPS (default 8)
+recent registered ConfluSketches (C_0 -> C_1 -> ... -> C_tail)
+annotated with per-hop transition likelihoods.
+o  mule_capability: Optional capability block advertised by
+Controllable Mules specifying remaining energy budget, free buffer
+capacity in bytes, and current mission phase.
+All ConfluSketches carried in LoRaBeacon trails and control messages
+use the uniform 16-register representation defined in
+[draft-wakan-dtn-ocr-01] without multi-tier precision truncation.
+4.2.  Optional Kinematic and Spatial Anchor Hints
+While Conflu identities remain purely topological (derived from
+member NodeIds), nodes equipped with positioning sensors MAY attach
+an optional quantized spatial/kinematic hint (e.g., grid cell,
+heading, and speed) to LoRaBeacon frames.  Controllable Mules use
+these hints solely to estimate transit energy and arrival times
+(eta_src, eta_dst); routing equivalence and graph snapping MUST
+continue to use ConfluSketch symmetric containment.
+5. Forging Demand Generation and Auction Protocol
+5.1.  Conflu Hub Admission Gate (MIN_CONFLU_SIZE)
+To prevent dispatching Controllable Mules to fleeting pairwise
+encounters, a node MUST NOT emit a cross-Conflu ForgeSolicit unless:
+o  The source gathering is a registered Conflu hub with at least
+MIN_CONFLU_SIZE = 5 active members (|oldbies| + 1 >= 5), AND
+o  The target Conflu v_dst (if specified) represents a registered
+Conflu hub of at least MIN_CONFLU_SIZE = 5 members.
+Unregistered Traveling Parties (< 5 nodes) continue to exchange
+Bundles opportunistically via OCR direct delivery and CarrierBid
+handoffs without summoning Controllable Mules.
+5.2.  Forging Solicit Trigger Conditions (ForgeSolicit)
+A Bundle custodian inside a registered Conflu C_src emits a
+ForgeSolicit over the Control Plane when at least one of the
+following conditions holds:
+1. Topological Disconnect / Stalled Bundle: The best passive
+CarrierBid score in C_src falls below passive_floor_threshold
+(or the Bundle's dwell time in C_src exceeds max_passive_wait),
+and ConfluGraph identifies a remote Conflu v_dst with target
+meeting likelihood L_dst(v_dst) >= min_target_likelihood.
+2. Proactive Pub/Sub Clique Gossip: The Bundle targets Topic(tid)
+and a neighbor's LoRaBeacon trail advertises a Conflu C_hop whose
+subscriber reachability probability satisfies
+prob_at_least_one_in(Clique, C_hop, hop_likelihood) >=
+forge_threshold.
+5.3.  Controllable Mule Utility Scoring (DroneBid)
+Upon receiving a ForgeSolicit for Bundle B of size S_bytes with
+deadline T_dead, an eligible Controllable Mule m estimates:
+o  eta_src: Estimated arrival time at C_src.
+o  eta_dst: Estimated arrival time at C_dst after pickup.
+o  E_mission: Total energy required for transit to C_src, loiter/
+pickup window, transit to C_dst, and dropoff window.
+o  Delta_P: Net delivery probability gain over passive routing.
+Mule m computes its scalar mission utility:
+utility = (Delta_P * priority * S_bytes) /
+(E_mission + lambda_loiter * T_wait)and transmits a unicast DroneBid back to the soliciting custodian.
+5.4.  Hard Safety Constraints and Return-to-Base Reserve
+A Controllable Mule MUST NOT submit a DroneBid or accept a
+ForgeCommit unless ALL of the following safety invariants hold:
+1. Idle Availability: m.phase == Idle and m.assigned_bundle == None.
+2. Hub Cardinality: src_member_count >= MIN_CONFLU_SIZE and
+dst_member_count >= MIN_CONFLU_SIZE.
+3. Custody Loop-Freedom: m.id is NOT present in
+Bundle.visited_custodians.
+4. Buffer Capacity Fit: S_bytes <= m.free_buffer_bytes (or the
+assigned Bundolphin slice fits within m.free_buffer_bytes).
+5. Deadline Feasibility: eta_src <= eta_dst <= T_dead.
+6. Return-to-Base Energy Safety:
+E_mission + m.rtb_reserve <= m.energy_remaining.
+5.5.  Mission Commitment and Multi-Drone Rama Converge
+After collecting DroneBids for bid_collection_window, the soliciting
+custodian selects the highest-utility bid exceeding forge_threshold
+and transmits ForgeCommit.
+If a Bundle's size exceeds any single Controllable Mule's available
+buffer, multiple Controllable Mules bidding on the same (C_src, C_dst)
+bridge MAY form an airborne Rama Converge: all committed drones
+navigate to the shared target Conflu C_dst and carry disjoint
+Bundolphin subsets proportional to their free buffer capacities.
+6. Controllable Mule Flight and Rendezvous Lifecycle
+6.1.  Mission State Machine
+Upon accepting ForgeCommit, a Controllable Mule transitions through
+six deterministic states:
+o  Idle: Loitering or stationed at base; monitoring LoRaBeacons and
+ForgeSolicits; Wi-Fi radio OFF.
+o  TransitToPickup: Navigating toward C_src; Wi-Fi radio OFF.
+o  PickupRendezvous: Entering C_src's radio range; exchanging
+ForgeRendezvous / ForgeAck over LoRa; Wi-Fi radio ON strictly for
+rendezvous_ttl to ingest Bundolphins.
+o  TransitToDropoff: Departing C_src and navigating toward C_dst;
+Wi-Fi radio OFF.
+o  DropoffRendezvous: Joining C_dst's Conflu Session; awakening
+Wi-Fi radio strictly for rendezvous_ttl to deliver Bundolphins
+either directly to the destination or to C_dst's highest-bidding
+local carrier.
+o  ReturnToBase: Returning to home/charging station when remaining
+energy approaches rtb_reserve or no follow-on missions exist.
+6.2.  Transit Session Isolation
+During TransitToPickup and TransitToDropoff, a Controllable Mule may
+briefly pass over unrelated ground nodes.  Because the drone leaves
+each transient encounter before Welford wave settlement or below
+MIN_CONFLU_SIZE = 5, its ConfluSession MUST NOT register mid-flight
+overflights as Conflu vertices in ConfluGraph.
+7. Dual-Radio Wakeup and Transfer Protocol
+7.1.  Rendezvous Handshake (ForgeRendezvous / ForgeAck)
+Whether triggered by a Controllable Mule arriving at a Conflu or two
+co-located Mules forging a direct/proactive transfer:
+1. The sender opens a ForgedWindow in state Negotiating with
+expiration now + rendezvous_ttl and transmits ForgeRendezvous
+over the Control Plane.  The Data Plane radio MUST remain OFF
+during Negotiating.
+2. Upon receiving ForgeRendezvous for an undelivered, un-relayed
+Bundle, the intended receiver opens its ForgedWindow in state
+WifiReady, powers ON its Data Plane radio, and replies with
+ForgeAck over the Control Plane.
+3. Upon receiving ForgeAck, the sender transitions its ForgedWindow
+to WifiReady and powers ON its Data Plane radio.
+7.2.  Data Plane Transfer and Automatic Radio Sleep
+While a ForgedWindow is in state WifiReady and now <= expires_at:
+1. The sender transmits WiFiData carrying the Bundle (or assigned
+Bundolphin range) over the Data Plane.
+2. Upon validating the payload, the receiver records itself in
+Bundle.visited_custodians, commits custody (or delivers to the
+local application if it is the final destination), closes its
+ForgedWindow, and transmits WiFiDataAck over the Data Plane.
+3. Upon receiving WiFiDataAck, or immediately when now > expires_at,
+the sender closes its ForgedWindow.
+4. Whenever a node has zero open WifiReady windows, it MUST power
+OFF its Data Plane radio immediately.
+7.3.  Delivery Receipt Suppression
+When a Bundle reaches its final destination NodeId or a subscribed
+Clique member, the recipient broadcasts a DeliveryReceipt over the
+Control Plane.  Nodes receiving DeliveryReceipt MUST purge the
+Bundle from storage, close any pending ForgedWindows for that
+bundle_id, and cancel any pending ForgeSolicits.
+8. Synthetic Edge Reinforcement in ConfluGraph
+When a Controllable Mule successfully bridges C_src -> C_dst, nodes
+in C_src and C_dst record the transition in ConfluGraph's synthetic
+forged edge layer (forged(C_src, C_dst)) rather than organic(C_src,
+C_dst):
+w_eff(C_src, C_dst) = max(organic(C_src, C_dst), forged(C_src, C_dst))During periodic evaporation sweeps (every evaporate_interval),
+forged edge weights decay at graph_decay_factor^2 while organic edge
+weights decay at graph_decay_factor.  This guarantees that temporary
+drone sorties provide immediate multi-hop reachability for active
+traffic without tricking passive routing tables into assuming a
+permanent commuter link exists after the drone departs.
+9. Control and Data Plane Message Catalog
+Control Plane Packets (transmitted over LoRa / Reticent Edges):
+o  LoRaBeacon: Periodic neighbor discovery, topic subscriptions,
+uniform ConfluSketch trail, and optional drone capability status.
+o  BundleAnnounce: Passive in-Conflu solicitation for CarrierBids.
+o  BidReply: Passive carrier delivery predictability bid.
+o  ForgeSolicit: Request for Controllable Mule bridge dispatch
+between src_conflu and dst_conflu.
+o  DroneBid: Controllable Mule mission proposal with ETAs and
+utility score.
+o  ForgeCommit: Authoritative mission assignment to winning
+Controllable Mule(s).
+o  ForgeRendezvous: Request to open a time-bounded Data Plane
+transfer window.
+o  ForgeAck: Confirmation that receiver's Data Plane radio is awake.
+o  DeliveryReceipt: Network-wide epidemic purge of delivered Bundle.
+Data Plane Packets (transmitted over Wi-Fi during WifiReady):
+o  WiFiData: Bulk transfer of Bundle or Bundolphin slice.
+o  WiFiDataAck: Custody commit acknowledgment closing the window.
+10. Protocol Parameters
+The following default parameters are RECOMMENDED in addition to those
+defined in [draft-wakan-dtn-ocr-01]:
++---------------------------+---------------+-----------------------+
+| Parameter                 | Default Value | Description           |
++---------------------------+---------------+-----------------------+
+| MIN_CONFLU_SIZE           | 5             | Min nodes for hub     |
+| beacon_interval           | 5 s           | LoRa beacon period    |
+| link_timeout              | 20 s          | Neighbor expiry time  |
+| forge_threshold           | 0.10          | Min utility/prob gate |
+| rendezvous_ttl            | 15 s          | Max Wi-Fi window life |
+| default_ttl               | 3600 s        | Bundle lifetime       |
+| evaporate_interval        | 60 s          | Graph decay period    |
+| graph_decay_factor        | 0.90          | Organic decay factor  |
+| forged_decay_factor       | 0.81          | Forged decay factor   |
+| min_edge_weight           | 0.02          | Graph pruning floor   |
++---------------------------+---------------+-----------------------+
+11. Security Considerations
+Because ForgeSolicit and ForgeRendezvous trigger physical actuation of
+Controllable Mules and high-power radio wakeups, unauthenticated
+control frames could enable battery-exhaustion denial-of-service
+attacks.  Implementations MUST authenticate all Control Plane
+packets using cryptographic message authentication codes or digital
+signatures bound to authorized NodeIds, and Controllable Mules MUST
+enforce local Return-to-Base energy reserves independently of remote
+control commands.
+Replay of historical ForgeRendezvous or ForgeCommit frames MUST be
+mitigated via monotonic sequence numbers, Bundle TTL checks, and
+delivered-bundle suppression caches.
+12. IANA Considerations
+This document has no IANA actions.
+13. References
+13.1.  Normative References
+[RFC2119]  Bradner, S., "Key words for use in RFCs to Indicate
+Requirement Levels", BCP 14, RFC 2119,
+DOI 10.17487/RFC2119, March 1997.
+[RFC8174]  Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC
+2119 Key Words", BCP 14, RFC 8174, DOI 10.17487/RFC8174,
+May 2017.
+[RFC9171]  Burleigh, S., Fall, K., and E. Birrane, III, "Bundle
+Protocol Version 7", RFC 9171, DOI 10.17487/RFC9171,
+January 2022.
+[draft-wakan-dtn-ocr-01]
+Ralt, D., "Opportunistic Conflu Routing (OCR)", Work in
+Progress, draft-wakan-dtn-ocr-01, December 2026.
+13.2.  Informative References
+[RFC4838]  Cerf, V., Burleigh, S., Hooke, A., Torgerson, L., Durst,
+R., Scott, K., Fall, K., and H. Weiss, "Delay-Tolerant
+Networking Architecture", RFC 4838, DOI 10.17487/RFC4838,
+April 2007.
+[RFC6693]  Lindgren, A., Doria, A., Davies, E., and S. Grasic,
+"Probabilistic Routing Protocol for Intermittently
+Connected Networks", RFC 6693, DOI 10.17487/RFC6693,
+August 2012.

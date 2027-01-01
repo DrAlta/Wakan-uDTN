@@ -1,0 +1,390 @@
+Wakan uDTN Working Group                                     M. Protocol
+Wakan-mented for Consideration: 001 Draft 01               December 2026
+Intended status: Experimental
+
+
+          Opportunistic Conflu Routing (OCR)
+
+Abstract
+This document specifies Opportunistic Conflu Routing (OCR), a delay-
+tolerant store-carry-forward routing protocol for intermittently
+connected mobile networks.  Instead of maintaining pairwise encounter
+tables across individual mobile nodes, OCR collapses contemporary
+clusters of at least five mutually reachable nodes ("Conflus") into
+canonical graph vertices, while smaller groups (< 5 nodes) operate as
+unregistered traveling parties forming directed edges between hubs.
+Mules detect Conflu boundaries using adaptive inter-arrival wave
+debouncing and exact local set retention ratios, summarize Conflus
+using uniform 16-register SetSketches, learn a directed Conflu
+transition graph from physical mobility and pheromone trails, and
+route logical Bundles via Shortest-Path Tree (SPT) initialization
+with damped Belief Propagation.
+Status of This Memo
+This Internet-Draft is submitted in full conformance with the
+provisions of BCP 78 and BCP 79.
+Internet-Drafts are working documents of the Internet Engineering
+Task Force (IETF).  Note that other groups may also distribute
+working documents as Internet-Drafts.
+Internet-Drafts are draft documents valid for a maximum of six months
+and may be updated, replaced, or obsoleted by other documents at any
+time.  It is inappropriate to use Internet-Drafts as reference
+material or to cite them other than as "work in progress."
+Copyright Notice
+Copyright (c) 2026 IETF Trust and the persons identified as the
+document authors.  All rights reserved.
+Table of Contents
+1. Introduction  . . . . . . . . . . . . . . . . . . . . . . . .   2
+2. Conventions and Terminology . . . . . . . . . . . . . . . . .   2
+3. Conflu Identification via Uniform SetSketch . . . . . . . . . .   4
+3.1.  Register Construction and Union Merge . . . . . . . . . .   4
+3.2.  Cardinality and Asymmetric Containment  . . . . . . . . .   4
+3.3.  Standard-Deviation Membership Test  . . . . . . . . . . .   5
+4. Conflu Session State Machine  . . . . . . . . . . . . . . . .   5
+4.1.  Minimum Conflu Cardinality Gate (MIN_CONFLU_SIZE) . . . .   5
+4.2.  Adaptive Arrival Wave Debouncing (Welford Filter) . . . .   6
+4.3.  Arrival Split Detection . . . . . . . . . . . . . . . . .   6
+4.4.  Departure Net-Split Detection . . . . . . . . . . . . . .   6
+5. Pub/Sub Subscriber Cliques  . . . . . . . . . . . . . . . . .   7
+6. Encounter Memory and Conflu Contact Graph . . . . . . . . . .   7
+6.1.  Ticket-Lottery Encounter Memory (MeetingCounts) . . . . .   7
+6.2.  Dual-Weight Conflu Transition Graph (ConfluGraph) . . . .   8
+6.3.  Backward-Chained Pheromone Ingestion  . . . . . . . . . .   8
+7. Bundle Routing and Custody Handoff  . . . . . . . . . . . . .   9
+7.1.  Direct Delivery Check . . . . . . . . . . . . . . . . . .   9
+7.2.  Target Conflu Scoring . . . . . . . . . . . . . . . . . .   9
+7.3.  SPT + Damped Belief Propagation Reachability  . . . . . .  10
+7.4.  Cooperative Carrier Bidding and Loop Prevention . . . . .  10
+7.5.  Rama Converge Partitioning  . . . . . . . . . . . . . . .  11
+8. Protocol Parameters . . . . . . . . . . . . . . . . . . . . .  11
+9. Security Considerations . . . . . . . . . . . . . . . . . . .  12
+10. IANA Considerations . . . . . . . . . . . . . . . . . . . . .  12
+11. References  . . . . . . . . . . . . . . . . . . . . . . . . .  12
+12. Introduction
+In Delay-Tolerant Networks (DTNs) [RFC4838] and Bundle Protocol
+environments [RFC9171], human commuters, vehicles, and autonomous
+agents frequently form transient local clusters (e.g., transit stops,
+workplaces, base camps, or convoy formations) connected by mobile
+carriers moving between those clusters.
+Classical encounter-based routing protocols (such as PRoPHET [RFC6693])
+track delivery predictability per individual node pair, which scales
+poorly when many nodes co-locate at shared gathering places and loses
+structural knowledge of multi-hop transit corridors.
+Opportunistic Conflu Routing (OCR) models the network as a dynamic
+temporal graph whose vertices are emergent gathering hubs ("Conflus"
+comprising at least MIN_CONFLU_SIZE = 5 nodes) and whose directed
+edges are Mules and small traveling parties (< 5 nodes) transiting
+between Conflus.  By identifying Conflus purely from the set of
+participating node identifiers using uniform 16-register SetSketch
+summaries, OCR operates without geographic coordinates, multi-tier
+wire quantization, or global topology knowledge.
+2. Conventions and Terminology
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT",
+"SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and
+"OPTIONAL" in this document are to be interpreted as described in
+BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all
+capitals, as shown here.
+The following domain terms are defined for OCR:
+Mule:  A mobile network node participating in store-carry-forward
+message transport, identified by a unique 64-bit NodeId.
+Data Plane:  The high-bandwidth communication links used by Mules to
+transport bulk payload units.
+Reticent Edge:  A low-bandwidth neighbor link not used for bulk data
+transport, used for discovery and routing state exchange.
+Control Plane:  The union of Data Plane and Reticent edges over which
+topology discovery and routing negotiations occur.
+Bundle:  A logical application-layer message unit routed end-to-end
+toward either a unicast NodeId or a publish/subscribe TopicId.
+Bundolphin:  An individual packet fragment of a logical Bundle
+exchanged between Mules above the physical layer.
+Conflu:  A canonical gathering hub of at least MIN_CONFLU_SIZE (5)
+mutually communicating Mules ("ship of Theseus" whose planks are
+contemporary Data Plane islands), identified by a uniform
+ConfluSketch over its member NodeIds.
+Traveling Party:  An unregistered group of 2 to 4 co-located Mules
+transiting between Conflus.  Traveling parties exchange Bundles
+opportunistically but do not mint vertices in ConfluGraph.
+Rama Incident:  An encounter (within either a Conflu or a Traveling
+Party) in which Mules actively negotiate and exchange custody of
+Bundles or Bundolphins.
+Rama Converge:  A group of co-located Mules that cooperatively
+commits to carrying a Bundle's Bundolphins toward a shared target
+Conflu, partitioning Bundolphins across members by capacity.
+Conflu Session:  The local state machine maintained by a Mule to
+detect when it enters, remains within, or departs from a Conflu.
+Conflu Cycle Graph (ConfluGraph):  The directed graph maintained by a
+Mule recording observed Conflus, EMA-smoothed transition
+probabilities, and recurring mobility cycles.
+Clique:  The distributed community of Mules subscribed to a common
+publish/subscribe TopicId, modeled via union-merged sketches.
+3. Conflu Identification via Uniform SetSketch
+Each Conflu and Clique is summarized by a uniform ConfluSketch
+consisting of M = 16 eight-bit registers K parameterized by
+logarithmic base b = 1.12 and exponential rate a = 1.0.  All wire
+packets, graph vertices, and encounter tables use the same uniform
+ConfluSketch representation without multi-tier precision truncation.
+3.1.  Register Construction and Union Merge
+To insert a 64-bit NodeId x into a ConfluSketch:
+1. For each register index j in 0..15, compute a 64-bit mixed hash
+h_j = Mix64(x XOR (j * 0x517CC1B727220A95)) using SplitMix64.
+2. Map h_j to an open-interval uniform float U_j in (0, 1) via
+U_j = ((h_j >> 11) + 0.5) / 2^53.
+3. Compute exponential variate Y_j = -ln(U_j) / a and quantized
+register value k_j = clamp(floor(1 - ln(Y_j / a) / ln(b)), 1, 255).
+4. Update K[j] = max(K[j], k_j).
+Empty registers retain value 0.  Set union between two ConfluSketches
+A and B is computed componentwise: (A U B)[j] = max(A[j], B[j]).  This
+operation is associative, commutative, and idempotent.
+3.2.  Cardinality and Asymmetric Containment
+Estimated cardinality n_hat of a non-empty ConfluSketch is computed via
+Newton-Raphson maximization of the Ertl SetSketch log-likelihood over
+register survival intervals t_hi = a * b^(1 - k) and t_lo = t_hi / b.
+Directed asymmetric containment C(A <= B) in estimates the
+fraction of set A present inside set B:
+1. Count register dominance violations V = |{ j : A[j] > B[j] }|.
+2. If V == 0, return 1.0.  If V == M, return 0.0.
+3. Otherwise, solve sum_{j=0}^{M-1} (1 - exp(-n_diff * t_lo(B[j])))
+= V for n_diff via monotone bisection, where t_lo(0) = a and
+t_lo(k) = a * b^(-k).
+4. Return clamp(1.0 - n_diff / n_hat(A), 0.0, 1.0).
+Symmetric containment between A and B is defined as
+max(C(A <= B), C(B <= A)), approximating |A intersect B| / min(|A|, |B|).
+3.3.  Standard-Deviation Membership Test
+To test whether NodeId x belongs to ConfluSketch S:
+1. If there exists any j such that k_j(x) > S[j], the implementation
+MUST classify x as definitely absent (Some(false)).
+2. Otherwise, compute the null survival probability
+P_pass = exp(-sum_{j : S[j] > 0} t_lo(S[j])) and the register-tie
+z-score z_ties = (T - mu_0) / sigma_0 against the null collision
+distribution.
+3. If P_pass < 0.01 or z_ties >= 2.0, classify x as definitely
+present (Some(true)); otherwise classify as indeterminate (None).
+4. Conflu Session State Machine
+A Mule maintains a local ConfluSession comprising exact NodeId sets:
+o  oldbies: Set of established peer NodeIds currently co-located.
+o  history: Set of all unique peer NodeIds observed since the start of
+the current epoch (invariant: oldbies is a subset of history).
+o  newbies: Set of newly discovered peer NodeIds awaiting wave
+settlement.
+o  est_size: Current member count (|oldbies| + 1, including self).
+4.1.  Minimum Conflu Cardinality Gate (MIN_CONFLU_SIZE)
+To prevent fleeting pairwise encounters and small traveling parties
+from polluting ConfluGraph and MeetingCounts with low-cardinality
+sketches, OCR enforces a minimum gathering size MIN_CONFLU_SIZE = 5
+(self plus at least 4 peers):
+o  An active neighborhood is promoted to a registered Conflu if and
+only if |oldbies| + 1 >= MIN_CONFLU_SIZE.
+o  When an epoch ends (via arrival split, departure net-split, or
+session end), the session emits a finalized ConfluSketch if and
+only if the epoch's peak membership satisfied
+|history| + 1 >= MIN_CONFLU_SIZE.  Epochs with fewer than 5 nodes
+are silently discarded as unregistered transit.4.2.  Adaptive Arrival Wave Debouncing (Welford Filter)
+Because radio discovery of co-located peers occurs asynchronously over
+a beacon period T_beacon, a Mule groups simultaneous arrivals into a
+wave using Welford's online mean and variance over inter-arrival gaps
+dt, initialized with count = 1, mean = 0.5 * T_beacon, and
+sd = 0.5 * T_beacon so that mean + 1*sd == T_beacon.
+When a new peer joins at timestamp t:
+1. If t - last_join_time > mean + 1*sd, the session MUST flush any
+pending newbies before recording the new arrival and reset the
+Welford wave statistics.
+2. Insert the peer into newbies and update Welford mean and M2.
+3. On each tick, if newbies is non-empty and
+now - last_join_time > mean + 1*sd, flush newbies.
+4.3.  Arrival Split Detection
+When flushing a settled newbies wave of size k_new:
+o  If oldbies is empty, promote newbies into oldbies and history and
+set est_size = k_new + 1.
+o  Otherwise, compute S_old = ConfluSketch(oldbies U {self}) and
+S_new = ConfluSketch(newbies).  If C(S_new <= S_old) < theta_dep,
+k_new >= 2, and k_new / est_size >= min(1 - theta_dep, 0.5), the
+Mule concludes its traveling party has entered a distinct gathering:
+if |history| + 1 >= MIN_CONFLU_SIZE, it MUST emit
+ConfluSketch(history U {self}) as the finalized prior Conflu; it
+then merges newbies into oldbies and resets history = oldbies.
+o  Otherwise, merge newbies into both oldbies and history.
+4.4.  Departure Net-Split Detection
+Because the local node holds exact sets oldbies and history with
+oldbies <= history, net-split detection uses exact local set ratios
+rather than statistical sketch containment:
+1. Remove the departing peer from oldbies.
+2. If oldbies becomes empty, emit ConfluSketch(history U {self}) if
+and only if |history| + 1 >= MIN_CONFLU_SIZE, and either promote
+pending newbies or enter a solo transit state.
+3. Otherwise, compute the exact retained fraction:
+retained_frac = (|oldbies| + 1) / (|history| + 1).
+If retained_frac < theta_dep, the Mule concludes it has departed
+the gathering with a smaller traveling party: if|history| + 1 >= MIN_CONFLU_SIZE, it MUST emit
+ConfluSketch(history U {self}) as the finalized Conflu, and reset
+history = oldbies.
+4. Pub/Sub Subscriber Cliques
+For each publish/subscribe TopicId, a Mule maintains a CliqueState
+consisting of a union-merged ConfluSketch and a smoothed population
+estimate est_size.
+When a registered Conflu epoch finalizes with observed subscribers
+K_obs of size k > 0 and sketch S_obs:
+1. Compute already_known = C(S_obs <= Clique.sketch) and
+new_unique = k * (1 - already_known).
+2. Merge S_obs into Clique.sketch via union merge.
+3. Update Clique.est_size with adaptive smoothing weight
+beta = k / (k + max(2 * est_size, 2)) toward
+max(est_size + new_unique, n_hat(Clique.sketch), k).
+To estimate the probability of reaching at least one subscriber at a
+candidate Conflu S_cand along a path of likelihood p_path:
+p_single = clamp(C(Clique.sketch <= S_cand) * p_path, 0.0, 1.0)
+P(>= 1)  = 1 - (1 - p_single)^max(est_size, 1.0)6. Encounter Memory and Conflu Contact Graph
+6.1.  Ticket-Lottery Encounter Memory (MeetingCounts)
+Each Mule maintains a bounded table mapping (NodeId, ConfluKey) ->
+tickets (u8) subject to a fixed budget B_tickets (default 512).
+When finalizing a registered Conflu epoch (|history| + 1 >= 5) with
+peer p:
+1. Snap the epoch's ConfluKey to the highest-similarity existing key
+for peer p whose symmetric containment meets theta_match (default
+0.75), or insert a new entry.
+2. Increment the entry's ticket count by 1 (up to 255).
+3. While total_tickets > B_tickets, draw one ticket uniformly at
+random across all stored tickets and decrement the selected entry
+by 1, pruning zero-ticket entries.
+6.2.  Dual-Weight Conflu Transition Graph (ConfluGraph)
+Each Mule maintains a directed graph G = (V, E) where vertices V are
+canonical ConfluKeys snapped at symmetric containment >= theta_match.
+Each directed edge (u -> v) stores two decoupled weights in:
+o  organic: Transition likelihood learned from passive Mule mobility
+and backward-chained pheromone trails.
+o  forged: Synthetic transition likelihood injected by upper-layer
+active contact orchestration (e.g., Opportunistic Contact Forging).
+The effective routing weight used by path search is:
+w_eff(u, v) = max(organic(u, v), forged(u, v))When a Mule transitions directly from registered Conflu A to
+registered Conflu B, it updates organic(A, B) using an Exponential
+Moving Average (EMA) with learning rate alpha = 0.35:
+organic(A, B) <- clamp(organic(A, B) + alpha * (obs - organic(A, B)), 0.0, 1.0)Periodically (every T_evap), organic weights are multiplied by
+gamma_decay (default 0.90) while forged weights decay at
+gamma_decay^2 (default 0.81), ensuring temporary bridges expire
+rapidly without eroding learned passive commuter routes.  Edges with
+w_eff < w_min (default 0.02) are pruned.
+6.3.  Backward-Chained Pheromone Ingestion
+Mules exchange ordered PheromoneTrails (C_0 -> C_1 -> ... -> C_tail)
+annotated with per-hop transition likelihoods.  Upon receiving a
+trail while anchored at a registered Conflu C_anchor:
+1. Verify that symmetric_containment(C_tail, C_anchor) >= theta_match;
+otherwise ignore the trail.
+2. Walk backward over consecutive hop pairs (C_i, C_{i+1}), snapping
+each vertex onto existing incoming neighbors in ConfluGraph and
+reinforcing organic(C_i, C_{i+1}) via EMA with the hop's
+advertised likelihood.
+3. Bundle Routing and Custody Handoff
+7.1.  Direct Delivery Check
+Regardless of whether the Mule is currently inside a registered
+Conflu (>= 5 nodes) or an unregistered Traveling Party (< 5 nodes),
+a Mule holding a Bundle MUST first inspect its active neighbors
+(oldbies):
+o  If Bundle.target is Node(dst) and dst is in oldbies, the Mule MUST
+deliver the Bundle directly to dst.
+o  If Bundle.target is Topic(tid) and an active neighbor subscribes to
+tid, the Mule MUST deliver the Bundle directly to that subscriber.
+7.2.  Target Conflu Scoring
+For non-local destinations, a Mule scores each known vertex v in
+ConfluGraph for destination meeting likelihood L_dst(v):
+o  For Node(dst): L_dst(v) = max(direct_membership(v, dst),
+meeting_likelihood(dst, v)), where direct_membership returns 1.0
+for Some(true), 0.0 for Some(false), and 1 / max(n_hat(v), 1.0)
+for None.
+o  For Topic(tid): L_dst(v) = sqrt(C(Clique.sketch <= v) * P(>= 1)).
+Vertices with L_dst(v) < min_target_likelihood are discarded.
+7.3.  SPT + Damped Belief Propagation Reachability
+From each entry Conflu r (the active registered Conflu with
+probability 1.0 if |oldbies| + 1 >= MIN_CONFLU_SIZE, plus historical
+entry Conflus weighted by empirical frequency), a Mule computes
+reachability R_r(v) to all vertices v in ConfluGraph using w_eff:
+1. Shortest-Path Tree (SPT): Run maximum-product Dijkstra from r
+maximizing prod_{e in path} w_eff(e) to obtain initial
+reachability init[v] and tree parent parent[v].
+2. Damped Belief Propagation: For N_bp iterations (default 2) in
+descending order of init[u], propagate probability along every
+non-SPT outgoing edge (u -> v) (where v != r and parent[v] != u)
+with damping factor penalty in (0.0, 1.0) (default 0.5):
+	• If v == parent[u] (reverse edge to SPT parent), use strictly the
+surplus signal eff = max(belief[u] - init[u], 0.0) to prevent
+echo feedback loops.
+	• Otherwise, use eff = belief[u].
+	• Compute target_contrib = clamp(eff * w_eff(u, v) * penalty, 0.0, 1.0)
+and combine positive increments delta_contrib via Noisy-OR:
+belief[v] <- 1 - (1 - belief[v]) * (1 - delta_contrib).
+7.4.  Cooperative Carrier Bidding and Loop Prevention
+Each Bundle carries a fixed-size visited_custodians sketch recording
+all Mules that have held custody of the Bundle.
+During a Rama Incident (in either a Conflu or a Traveling Party):
+1. Each participating Mule computes its CarrierBid score:
+score = max_{r, v} (P_entry(r) * R_r(v) * L_dst(v)).
+2. Candidate carriers already present in Bundle.visited_custodians
+MUST be excluded.
+3. The current holder transfers custody to the eligible peer with
+the highest bid score if and only if:
+winner.score > holder.score + handoff_margin.
+Because score is bounded in and handoff_margin > 0,
+non-direct custody transfers strictly ascend a bounded potential
+function and terminate in at most floor(1.0 / handoff_margin) hops.
+4. Upon accepting custody, the receiving Mule MUST insert its own
+NodeId into Bundle.visited_custodians.
+7.5.  Rama Converge Partitioning
+When multiple Mules in a gathering simultaneously offer positive
+transit capacity toward the same winning target Conflu v_best, they
+form a Rama Converge:
+1. All members of the Rama Converge MUST commit to the single shared
+target Conflu v_best rather than routing fragments toward
+divergent Conflus.
+2. The Bundle's Bundolphins are partitioned across Rama Converge
+members in proportion to each member's available buffer and link
+capacity.
+3. Protocol Parameters
+The following default parameters are RECOMMENDED:
++-------------------------+---------------+-------------------------+
+| Parameter               | Default Value | Description             |
++-------------------------+---------------+-------------------------+
+| SET_SKETCH_M            | 16            | Registers per sketch    |
+| BASE_B                  | 1.12          | SetSketch log base      |
+| MEMBERSHIP_SD_SIGMA     | 2.0           | Tie z-score threshold   |
+| MIN_CONFLU_SIZE         | 5             | Min nodes for Conflu    |
+| departure_threshold     | 0.15          | Conflu split cutoff     |
+| match_threshold         | 0.75          | Vertex snap similarity  |
+| ticket_budget           | 512           | MeetingCounts max tix   |
+| EDGE_EMA_ALPHA          | 0.35          | Graph edge EMA rate     |
+| graph_decay_factor      | 0.90          | Periodic organic decay  |
+| min_edge_weight         | 0.02          | Edge pruning floor      |
+| min_target_likelihood   | 0.05          | Candidate Conflu floor  |
+| non_spt_penalty         | 0.50          | Non-SPT BP damping      |
+| bp_iterations           | 2             | Belief propagation pass |
+| handoff_margin          | 0.0001        | Min bid gain to handoff |
++-------------------------+---------------+-------------------------+
+9. Security Considerations
+Because Conflu identities are derived from participant NodeIds, a
+malicious node fabricating large numbers of Sybil NodeIds could
+inflate ConfluSketch registers, spoof the MIN_CONFLU_SIZE = 5 gate,
+or poison CliqueState estimates.  Implementations operating in
+untrusted environments SHOULD authenticate peer beacons using
+cryptographic node identities (e.g., Ed25519 public keys hashed to
+64-bit NodeIds) and bound per-peer beacon rates.
+The visited_custodians sketch and strict handoff_margin progress
+prevent routing loops among honest Mules, while Bundle TTL
+enforcement bounds total network residency.
+10. IANA Considerations
+This document has no IANA actions.
+11. References
+11.1.  Normative References
+[RFC2119]  Bradner, S., "Key words for use in RFCs to Indicate
+Requirement Levels", BCP 14, RFC 2119,
+DOI 10.17487/RFC2119, March 1997.
+[RFC8174]  Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC
+2119 Key Words", BCP 14, RFC 8174, DOI 10.17487/RFC8174,
+May 2017.
+[RFC9171]  Burleigh, S., Fall, K., and E. Birrane, III, "Bundle
+Protocol Version 7", RFC 9171, DOI 10.17487/RFC9171,
+January 2022.
+11.2.  Informative References
+[RFC4838]  Cerf, V., Burleigh, S., Hooke, A., Torgerson, L., Durst,
+R., Scott, K., Fall, K., and H. Weiss, "Delay-Tolerant
+Networking Architecture", RFC 4838, DOI 10.17487/RFC4838,
+April 2007.
+[RFC6693]  Lindgren, A., Doria, A., Davies, E., and S. Grasic,
+"Probabilistic Routing Protocol for Intermittently
+Connected Networks", RFC 6693, DOI 10.17487/RFC6693,
+August 2012.
