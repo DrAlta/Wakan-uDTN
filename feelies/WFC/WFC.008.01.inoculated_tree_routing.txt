@@ -1,0 +1,304 @@
+Wakan uDTN Working Group                                     M. Protocol
+Wakan-mented for Consideration: 008 Draft 01               December 2026
+Intended status: Experimental
+Expires: July 4, 2027
+
+
+               Inoculated Tree Routing (ITR) Protocol
+
+Abstract
+
+   This document specifies the Inoculated Tree Routing (ITR) protocol
+   for large-scale, memory-constrained Mobile Ad-hoc Networks (MANETs)
+   and Delay-Tolerant Networks (DTNs).  ITR achieves bounded O(1)
+   per-node routing state by partitioning a P-bit base-4 address space
+   into a bottom-up hierarchy of nested Branches, Buckets, and
+   Sub-branches.  ITR operates in two strictly ordered routing modes:
+   (1) Ascent Routing, the primary prefix-climbing hand-off protocol
+   backed by a bounded local link cache (Guru Knowledge), and
+   (2) Laminar Forest Routing [WFC005], a deterministic, churn-invariant
+   depth-first search fallback over nested spanning trees maintained by
+   Local Neighborhood Minimum Spanning Tree (LNMST) topology control
+   [WFC004].
+
+Table of Contents
+
+   1.  Introduction  . . . . . . . . . . . . . . . . . . . . . . . .   2
+   2.  Terminology and Requirements Language . . . . . . . . . . . .   2
+   3.  Address Space, Branches, Buckets, and Overlay Networks  . . .   3
+       3.1.  Bottom-Up Layer Indexing  . . . . . . . . . . . . . . .   3
+       3.2.  Distributed Dictionary (DistributedDict) State  . . . .   4
+       3.3.  Guru Knowledge (Local Topology Sub-Graph) . . . . . . .   4
+   4.  Dual-Mode Routing Architecture  . . . . . . . . . . . . . . .   4
+       4.1.  Primary Mode: Ascent Routing  . . . . . . . . . . . . .   5
+       4.2.  Secondary Mode: Laminar Forest Routing Fallback . . . .   5
+   5.  Node Bootstrapping, Pruning, and Optimization . . . . . . . .   6
+       5.1.  Grafting Info and Split-Horizon Anchor Guard  . . . . .   6
+       5.2.  Bucket-Targeted Route Requests (RREQ) . . . . . . . . .   6
+       5.3.  Friendlies Optimization (FYI and GRREQ) . . . . . . . .   7
+       5.4.  Sidecar Ordering and Hold-Back Eviction . . . . . . . .   7
+   6.  Formal Safety and Termination Guarantees  . . . . . . . . . .   8
+   7.  Security Considerations . . . . . . . . . . . . . . . . . . .   8
+   8.  References  . . . . . . . . . . . . . . . . . . . . . . . . .   9
+
+1.  Introduction
+
+   Routing across networks scaling to billions of nodes on severely
+   memory-constrained embedded hardware (e.g., 128 KB RAM per node)
+   precludes global link-state tables (O(N) state), unbounded DHT peer
+   sets, and network-wide reactive flooding.
+
+   Inoculated Tree Routing (ITR) resolves this by organizing the address
+   space into an inosculated multi-tree hierarchy with O(1) bounded
+   state per node.  Each node maintains designated representatives for
+   the four quarter-partitions (Sub-branches) at every layer containing
+   its own address.  Packets climb upward toward the destination's
+   base-4 prefix via Ascent Routing using cached local physical paths
+   (Guru Knowledge).  Whenever Guru Knowledge lacks a valid path to a
+   selected Sub-branch representative, ITR transitions deterministically
+   to Laminar Forest Routing [WFC005] over the symmetric, bounded-degree
+   spanning trees maintained by LNMST [WFC004].
+
+2.  Terminology and Requirements Language
+
+   The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT",
+   "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and
+   "OPTIONAL" in this document are to be interpreted as described in
+   BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all
+   capitals, as shown here.
+
+   Branch:  A base-4 address prefix representing a logical partition of
+      the address space.  The root Branch "" sits at the bottom
+      (Layer 0) and spans the entire address space.
+   Bucket:  The container structure associated with a Branch at Layer L
+      that holds entries for its 4 child Sub-branches.
+   Sub-branch:  One of the four quarter-partitions (base-4 digits 0, 1,
+      2, or 3) covered by a Bucket at Layer L + 1.
+   Overlay Network:  The independent lateral control and routing plane
+      formed by all nodes whose addresses reside inside a given Branch,
+      structured as a spanning tree T_k maintained by LNMST [WFC004].
+   Guru Knowledge:  A node's bounded local Undernet sub-graph cache used
+      to resolve physical source routes to tracked representatives and
+      forwarders.
+   Ascent Routing:  The primary ITR forwarding mode in which packets
+      climb upward to progressively deeper shared base-4 Branches via
+      Bucket representatives and Guru Knowledge.
+   Laminar Forest Routing:  The secondary ITR fallback mode [WFC005]
+      invoked when Guru Knowledge cannot resolve a physical path to a
+      selected Sub-branch representative.
+
+3.  Address Space, Branches, Buckets, and Overlay Networks
+
+3.1.  Bottom-Up Layer Indexing
+
+   ITR partitions a P-bit address space (representing up to 2^P
+   addresses as sequences of base-4 digits in {0, 1, 2, 3}) into
+   M = P / 2 layers, indexed from the bottom upward:
+
+   o  Root Layer (Layer 0): The root Branch "" sits at the bottom of
+      the hierarchy and covers the entire address space.  Its Bucket
+      contains the 4 Layer 1 Sub-branches ("0", "1", "2", "3").
+   o  Intermediate Layers (0 <= L < L_max): Each Branch b of prefix
+      length L divides the address space into 4^L partitions.  Its
+      Bucket stores representative pointers for its 4 child
+      Sub-branches at Layer L + 1.
+   o  Terminal Layer (L_max = (P - 2) / 2): At the highest layer L_max,
+      each Branch's Bucket caps out and tracks up to 4 individual
+      terminal node addresses directly.
+
+   Because every child Branch is a strict prefix extension of its
+   parent Branch, the Overlay Networks associated with all Branches form
+   a laminar hierarchy T = {T_0, T_1, ..., T_m} ordered from T_0 at the
+   bottom to L_max at the top, satisfying the Laminar Nesting Invariants
+   of [WFC005] Section 3.1.
+
+3.2.  Distributed Dictionary (DistributedDict) State
+
+   Each node u maintains a bounded local routing table (DistributedDict)
+   storing the M Buckets corresponding to the M ancestral Branches that
+   contain u's own address.  For each Sub-branch slot within a Bucket,
+   node u tracks a primary representative r (and optional backup
+   representatives) whose address resides inside that Sub-branch.
+
+3.3.  Guru Knowledge (Local Topology Sub-Graph)
+
+   Rather than storing static, full-length source routes for every
+   tracked representative, each node u maintains a bounded local
+   Undernet sub-graph (Guru Knowledge) populated via LNMST beacons
+   [WFC004], passive eavesdropping, and route replies.  Node u computes
+   physical source routes over Guru Knowledge on demand.
+
+4.  Dual-Mode Routing Architecture
+
+   Every ITR packet carries a monotonic mode state initialized to
+   AscentRouting (modeWeight = 1).  A packet MAY transition one-way
+   from AscentRouting to LaminarForestFallback (modeWeight = 0) upon a
+   Guru Knowledge miss, and MUST NOT revert to AscentRouting within the
+   same search context.
+
+4.1.  Primary Mode: Ascent Routing
+
+   When a node u originates or receives a packet destined for address d
+   (node destNode) while in AscentRouting mode, u MUST execute the
+   following steps in order:
+
+   1.  Direct Delivery Check: Node u queries Guru Knowledge for a valid
+       physical path to destNode (including direct inspection of u's
+       terminal Bucket at Layer L_max).  If a valid path exists, u
+       attaches a SourceRoute sidecar and forwards the packet directly
+       to destNode.
+   2.  Shared Prefix Resolution: If destNode is not directly reachable
+       in Guru Knowledge, u computes L = sharedPrefixLen(addr(u), d),
+       identifying the deepest Layer L Branch common to both u and d.
+   3.  Sub-branch Representative Selection: Node u opens its Bucket for
+       that Layer L Branch and selects the designated representative r
+       for the child Sub-branch matching the next base-4 digit of d at
+       index L.  (If u tracks no representative for that Sub-branch, u
+       invokes Section 4.2.)
+   4.  Guru Knowledge Path Resolution and Hand-Off: Node u queries Guru
+       Knowledge for a valid physical path from u to r:
+       a.  Hit: If Guru Knowledge provides a valid physical path to r
+           whose next hop v strictly advances the packet into a deeper
+           shared prefix with d (sharedPrefixLen(addr(u), d) <
+           sharedPrefixLen(addr(v), d) <= L_max), node u attaches a
+           SourceRoute sidecar and forwards the packet to v.
+       b.  Miss: If Guru Knowledge lacks a valid physical path to r, u
+           MUST suspend Ascent Routing and invoke Laminar Forest
+           Routing Fallback (Section 4.2).
+
+   As the packet enters progressively deeper Sub-branches, each
+   receiving node repeats Steps 1-4, climbing monotonically toward L_max
+   until destNode is reached.
+
+4.2.  Secondary Mode: Laminar Forest Routing Fallback
+
+   When Ascent Routing encounters a Guru Knowledge miss for target
+   Sub-branch representative r at Layer L:
+
+   1.  Mode Transition: Node u sets the packet mode to
+       LaminarForestFallback (modeWeight = 0) and initializes an HLTR
+       search header ([WFC005] Section 4) rooted at currNode = u on the
+       Overlay Network T_k corresponding to u's current Layer L Branch.
+   2.  Laminar Forest Exploration: Intermediate nodes forward the packet
+       according to the Priority Forwarding Rules of [WFC005] Section 5:
+       a.  Intra-Branch Traversal: Advance along symmetric LNMST links
+           [WFC004] within the current Branch's Overlay Network while
+           recording visitedNodes and active DFS paths in the header.
+       b.  Island Bridging (Downward Drop): Because nodes belonging to a
+           Layer L Branch may form disconnected physical island
+           subtrees, if an island subtree is exhausted without reaching r
+           (or a peer with Guru Knowledge to r), the packet exits
+           downward to the broader parent Branch's Overlay Network below
+           it (Layer L - 1, descending toward T_0 at Layer 0 if
+           required) using Version A (entryNode) or Version B
+           (EdgeNodes) egress ([WFC005] Sections 5.2-5.3).
+       c.  Upward Escalation: Upon reaching another island subtree of an
+           unvisited higher-layer Branch containing the current node,
+           the packet escalates upward into that Overlay Network to
+           complete discovery.
+
+5.  Node Bootstrapping, Pruning, and Optimization
+
+5.1.  Grafting Info and Split-Horizon Anchor Guard
+
+   Upon physical neighbor discovery, existing nodes inspect a joining
+   node's address to determine its ancestral Buckets and transmit
+   initial Grafting Info.  To prevent 2-node forwarding cycles when a
+   leaf node boots inside a foreign prefix neighborhood, a node u MUST
+   NOT advertise itself as a transit forwarder for Sub-branch B to
+   neighbor v unless:
+
+   1.  u's own address prefix lies within B and u has completed its
+       upward Join to L_max, OR
+   2.  u learned a valid forwarder for B from a peer w != v
+       (Split-Horizon) while anchored within B's parent Branch.
+
+5.2.  Bucket-Targeted Route Requests (RREQ)
+
+   When initiating a Sub-branch-targeted Undernet Route Request (RREQ):
+
+   1.  Origin Exclusion: The originating node u MUST NOT satisfy its own
+       RREQ, even if u's prefix matches the queried Sub-branch.
+   2.  Deepest-Shared-Prefix Scoping: If u already resides inside
+       Branch B at Layer L, u MUST scope the RREQ to the child
+       Sub-branch at Layer L + 1 matching d's prefix (capped at L_max).
+   3.  Monotonic RREP Selection: Nodes updating forwarders from a
+       Route Reply (RREP) MUST select only peers strictly closer to the
+       replying representative along RouteTaken than themselves.
+
+5.3.  Friendlies Optimization (FYI and GRREQ)
+
+   During background forwarding, intermediate nodes inspect passing
+   packets and any attached FyiSidecar.  If an intermediate node knows
+   an Overlay Network member strictly closer to the destination than the
+   source and any existing FyiSidecar, it replaces the FyiSidecar with
+   the closer node's address and hop distance.  Upon receipt, the
+   destination MAY issue a GuruRouteRequest (GRREQ) along the reverse
+   path to tighten forwarder strides.  When evaluating equal-hop
+   forwarders in Guru Knowledge, nodes SHOULD prefer the peer with the
+   greater local physical hop distance to maximize stride length.
+
+5.4.  Sidecar Ordering and Hold-Back Eviction
+
+   1.  Transmitting nodes MUST broadcast all Sidecars associated with a
+       parent Bundlphin prior to broadcasting the parent Bundlphin.
+   2.  Receiving nodes MUST buffer any parent Bundlphin missing
+       mandatory Sidecars (e.g., RouteTaken, SourceRoute) and MUST NOT
+       process or rebroadcast it until all mandatory Sidecars arrive.
+   3.  Buffered parent Bundlphins MUST be governed by a bounded
+       hold-back timer T_sidecar and maximum buffer cap; upon expiration
+       of T_sidecar, incomplete Bundlphins and partial Sidecars MUST be
+       purged.
+
+6.  Formal Safety and Termination Guarantees
+
+   The dual-mode ITR protocol satisfies the following formally verified
+   properties (machine-checked across Stages 2-4 in Lean 4):
+
+   1.  Ascent Routing Strict Progress: Every Ascent Routing hand-off
+       strictly decreases the remaining prefix depth
+       (L_max - sharedPrefixLen(addr(currNode), destAddr)), bounding
+       primary tree hand-offs to at most L_max steps.
+   2.  Unconditional Loop-Freedom Under Churn: Across both Ascent
+       Routing and Laminar Forest Fallback, every non-terminal packet
+       transition strictly decreases the well-founded 5-tuple
+       lexicographic measure:
+
+          ITRRank = (modeWeight, remAscentLayers,
+                     remTrees, higherTrees, remNodes)
+
+       Because modeWeight drops irreversibly from 1 to 0 on fallback and
+       the Laminar Forest components depend strictly on monotonic
+       packet-header state ([WFC005] Section 6), ITR is unconditionally
+       loop-free even during active LNMST link churn.
+   3.  Post-Stabilization Completeness: Once physical mobility ceases
+       and LNMST [WFC004] converges to a connected topology where T_0
+       spans V, any packet falling back to Laminar Forest Routing is
+       guaranteed to locate an existing destination in bounded steps.
+
+7.  Security Considerations
+
+   Because ITR combines bounded local Bucket state with packet-carried
+   Laminar Forest headers [WFC005], malicious nodes could advertise
+   forged Sub-branch representatives during Grafting Info exchange,
+   inject spurious FYI sidecars, or inflate HLTR header sets to force
+   premature packet drops.  Deployments SHOULD authenticate control
+   beacons, Grafting Info, and packet headers using link-layer or
+   end-to-end message authentication codes (MACs), enforce per-neighbor
+   rate limits, and bound sidecar reassembly buffers via T_sidecar.
+
+8.  References
+
+   [WFC004]   Protocol, M., "Local Neighborhood Minimum Spanning Tree
+              (LNMST) Topology Control", Wakan uDTN Working Group,
+              draft-lnmst-topology-control-00, December 2026.
+
+   [WFC005]   Protocol, M., "Hierarchical Laminar Tree Routing (HLTR)
+              Protocol", Wakan uDTN Working Group,
+              draft-hltr-routing-00, December 2026.
+
+   [RFC2119]  Bradner, S., "Key words for use in RFCs to Indicate
+              Requirement Levels", BCP 14, RFC 2119, March 1997.
+
+   [RFC8174]  Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC
+              2119 Key Words", BCP 14, RFC 8174, May 2017.
