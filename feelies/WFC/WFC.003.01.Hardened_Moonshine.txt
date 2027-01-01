@@ -1,0 +1,203 @@
+Wakan uDTN Working Group                                     M. Protocol
+Wakan-mented for Consideration: 003 Draft 01               December 2026
+Intended status: Experimental
+
+Hardened Moonshine: Self-Notarizing Wireless Mesh Transport Using
+Cryptographic Signature Embossings
+
+Abstract
+This document specifies Hardened Moonshine, a cryptographic profile
+that combines the Moonshine wireless fountain transport
+[draft-moonshine-transport-00] with the Self-Notarizing Fountain
+Set algebra [draft-moonshine-self-notarizing-00].  By replacing the
+unhardened linear inner CRC-32 of base Moonshine with an L-bit
+cryptographic signature or per-origin keyed authentication seal
+entangled inside the K-block source vector, Hardened Moonshine
+eliminates linear nullspace forgery attacks, prevents signature
+lifting across documents, and enables untrusted mesh repeaters to
+freely recombine an unbounded stream of self-notarizing embossings
+with tunable secrecy levels.
+
+Table of Contents
+1.  Introduction  . . . . . . . . . . . . . . . . . . . . . . . .   2
+2.  Terminology and Requirements Language . . . . . . . . . . . .   2
+3.  Cryptographic Synthesis . . . . . . . . . . . . . . . . . . .   3
+3.1.  Replacing Inner CRC-32 with a Cryptographic Seal  . . . .   3
+3.2.  Canonical Seal Input & Anti-Lifting Binding . . . . . . .   3
+4.  Wire Format & Block Sizing Adjustments  . . . . . . . . . . .   4
+4.1.  16-Byte Header & Flags Semantics  . . . . . . . . . . . .   4
+4.2.  Tier A / Tier B Capacity with Cryptographic Seals . . . .   4
+5.  Embossing Schedules & Secrecy Profiles  . . . . . . . . . . .   5
+5.1.  Profile A: Standard Broadcast (gen_pork, Level 0) . . .   5
+5.2.  Profile B: Rank-Threshold Secrecy (gen_short_pork_seg,
+Level 1)  . . . . . . . . . . . . . . . . . . . . . . . .   5
+5.3.  Profile C: Multi-Hop Repeater Recombination . . . . . . .   6
+6.  Hardened Receiver Verification Pipeline . . . . . . . . . . .   6
+7.  Security Considerations . . . . . . . . . . . . . . . . . . .   7
+7.1.  Elimination of Linear Nullspace Forgery . . . . . . . . .   7
+7.2.  Per-Origin Attribution & Key Compromise Containment . . .   7
+7.3.  Replay & Arena Flooding Mitigations . . . . . . . . . . .   7
+8.  References  . . . . . . . . . . . . . . . . . . . . . . . . .   8
+
+1. Introduction
+
+Base Moonshine [draft-moonshine-transport-00] achieves high
+throughput and collision recovery over uncoordinated radios, but its
+inner IEEE 802.3 CRC-32 is an affine function over GF(2).  While
+sufficient against accidental RF noise and uncoordinated collisions,
+a linear CRC allows an active adversary to solve for a nullspace
+perturbation Delta != 0 that alters the decoded payload while
+preserving CRC validity.
+Hardened Moonshine closes this vector by instantiating the Self-
+Notarizing Fountain Set model [draft-moonshine-self-notarizing-00]
+directly over the Moonshine wire framing.  Replacing the inner
+CRC-32 with a non-linear cryptographic signature or per-origin
+keyed seal turns every Moonshine packet into a self-notarizing
+embossing while keeping the 16-byte wire header, two-tier sizing,
+and two-stage zero-heap decoder unchanged.
+
+2. Terminology and Requirements Language
+
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT",
+"SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and
+"OPTIONAL" in this document are to be interpreted as described in
+BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all
+capitals, as shown here.
+Cryptographic Seal (S):
+An L-bit asymmetric digital signature or per-origin keyed MAC
+appended to the document inside the GF(2) source vector.
+Embossing:
+A Moonshine wire frame carrying a GF(2) linear projection of the
+document, origin identity, and cryptographic seal S.
+
+3. Cryptographic Synthesis
+
+3.1.  Replacing Inner CRC-32 with a Cryptographic Seal
+In Hardened Moonshine, the 4-byte inner CRC-32 of
+[draft-moonshine-transport-00] is replaced by an L-bit
+cryptographic seal S (L_bytes = L / 8 octets).  Recommended cipher
+suites are:
+*  Suite 0x01 (Asymmetric Public-Key Notary — Ed25519):
+L = 512 bits (L_bytes = 64).  Allows any receiver to verify
+origin authenticity using the origin's public key while
+untrusted repeaters relay embossings without holding any keys.
+*  Suite 0x02 (Per-Origin Keyed Notary — HMAC-SHA256-128 or
+BLAKE3-Keyed-128): L = 128 bits (L_bytes = 16).  Optimized for
+constrained MCUs with per-node provisioned keys.
+*  Suite 0x03 (Compact Tactically-Hardened Seal — SipHash-2-4-64):
+L = 64 bits (L_bytes = 8).  Minimal overhead for ultra-short
+Tier A telemetry bundles.
+
+3.2.  Canonical Seal Input & Anti-Lifting Binding
+To bind the seal S indivisibly to both the document and the wire
+session parameters, the origin MUST compute S over the canonical
+byte sequence:
+Transcript = "Hardened-Moonshine-v1"
+|| Origin_ID (8 bytes, LE)
+|| stream_id (4 bytes, LE)
+|| bundle_len (2 bytes, LE)
+|| Document (bundle_len bytes)
+The encoded payload prior to GF(2) block partitioning is:
+Encoded_Bundle = Document || Origin_ID || S
+Because S is folded across the trailing active block(s) (including
+crc_block = N - 1), every embossing entangles Document,
+Origin_ID, and S over GF(2), preventing signature lifting onto any
+other document or session.
+
+4. Wire Format & Block Sizing Adjustments
+
+4.1.  16-Byte Header & Flags Semantics
+Hardened Moonshine uses the exact 16-byte (4 x u32) wire header of
+[draft-moonshine-transport-00] Section 3.1, with Bit 31 of Word 3
+(F, flags) set to 1 to distinguish Hardened Moonshine
+embossings from unhardened CRC-32 Moonshine frames (F = 0).
+4.2.  Tier A / Tier B Capacity with Cryptographic Seals
+Let meta_len = 8 + L_bytes (Origin_ID + Seal S) and
+encoded_len = bundle_len + meta_len.  Sizing parameters
+(K, sym_bytes) are derived from encoded_len using the exact
+two-tier table of [draft-moonshine-transport-00]:
+*  Tier A (encoded_len <= 1364 B): K = 32 blocks, sym_bytes
+in 4..=44.  (With Ed25519 meta_len = 72 B, supports up to
+1292 B documents).
+*  Tier B (1365 <= encoded_len <= 4160 B): K = 96 blocks,
+sym_bytes in 16..=44.  (With Ed25519 meta_len = 72 B,
+supports up to 4088 B documents).
+Active data block count is N = ceil(encoded_len / sym_bytes), with
+trailing blocks N..K virtually padded with block_id as u8.
+5. Embossing Schedules & Secrecy Profiles
+Generators derive masks via derive_generator_mask
+([draft-moonshine-transport-00] Section 4) and select pork
+schedules according to the desired secrecy profile
+([draft-moonshine-self-notarizing-00] Section 4.2):
+
+5.1.  Profile A: Standard Broadcast (gen_pork, Level 0)
+Origin nodes broadcast pork = 0 followed by gen_pork
+(interleaving Phase 1 singletons with Phase 2/3 chains) up to a
+default 3N packet budget, continuing into Phase 4 (pork >= 3N + 2)
+for unbounded redundancy.  Enables O(1) linear peeling on
+receivers.
+
+5.2.  Profile B: Rank-Threshold Secrecy (gen_short_pork_seg, Level 1)
+Transmitters restrict pork >= N + 2 (Phase 2, 3, and 4 chains
+only, omitting pork == 0 and Phase 1 singletons).  No plaintext
+block of Document, Origin_ID, or S is ever exposed in a single
+embossing; an eavesdropper MUST capture a full rank-N spanning set
+before inverting any block.
+
+5.3.  Profile C: Multi-Hop Repeater Recombination
+Untrusted repeaters preserve stream_id and bundle_len, substitute
+their own tx_node_id, and emit embossings via
+gen_short_pork_seg (or XOR-combine received embossings directly).
+Repeaters require zero cryptographic keys.
+
+6. Hardened Receiver Verification Pipeline
+
+1.  Header Check: Validate crc7_hdr and verify F == 1.
+2.  Stage 1 Syndrome Repair: Repair RF bit flips within single-
+sender cycles (tx_node_id) without mutating multiplexed
+collisions.
+3.  Stage 2 Iterative Distillation: Isolate cohorts by stream_id
+(or fall back to bounded C x K Capture + SIC).  Candidates MUST
+satisfy R >= 1..2 overdetermined GF(2) equations (2^-(R*W))
+before invoking the cryptographic seal verifier over
+(Origin_ID || stream_id || bundle_len || Document).
+4.  SIC Purge: Upon signature/MAC verification, re-encode and purge
+all embossings of the verified bundle from the pool.
+
+7. Security Considerations
+
+7.1.  Elimination of Linear Nullspace Forgery
+Because S is computed via a collision-resistant cryptographic
+signature or MAC, ker(V_lin) does not exist over GF(2).  An
+adversary cannot compute a linear perturbation Delta != 0 to forge
+a hybrid bundle; any candidate M' != M is rejected with probability
+>= 1 - (N * C^U) / 2^(R * W + L).
+
+7.2.  Per-Origin Attribution & Key Compromise Containment
+Each origin node MUST be provisioned with a unique signing keypair
+(Suite 0x01) or unique secret key (Suites 0x02/0x03).  Compromise
+of a single node or untrusted repeater does not allow forging
+embossings attributed to any other Origin_ID.
+
+7.3.  Replay & Arena Flooding Mitigations
+Receivers SHOULD maintain a bounded replay cache of recently
+verified (Origin_ID, stream_id) pairs to reject whole-stream
+replays.  Against active channel flooding, Iterative Distillation
+guarantees strictly bounded per-pass CPU and RAM usage; receivers
+SHOULD protect Stage 1 cycle-verified frames from FIFO eviction and
+cap per-stream_id pool occupancy.
+
+8. References
+
+[RFC2119]  Bradner, S., "Key words for use in RFCs to Indicate
+Requirement Levels", BCP 14, RFC 2119, March 1997.
+[RFC8174]  Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC
+2119 Key Words", BCP 14, RFC 8174, May 2017.
+[draft-moonshine-transport-00]
+Protocol, M., "Moonshine: A Stateless, Collision-
+Resilient Fountain Transport for Uncoordinated Wireless
+Meshes", Work in Progress, December 2026.
+[draft-moonshine-self-notarizing-00]
+Protocol, M., "Self-Notarizing Fountain Sets: Iterative
+Distillation and Freely Combinable Embossing Algebra",
+Work in Progress, December 2026.

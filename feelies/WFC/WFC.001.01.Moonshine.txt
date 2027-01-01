@@ -1,0 +1,233 @@
+Wakan uDTN Working Group                                     M. Protocol
+Wakan-mented for Consideration: 001 Draft 01               December 2026
+Intended status: Experimental
+Expires: June 30, 2027
+
+
+   Moonshine: A Stateless, Collision-Resilient Fountain Transport for
+                      Uncoordinated Wireless Meshes
+
+Abstract
+
+   This document specifies Moonshine, a stateless, fountain-coded
+   broadcast and multi-repeater combining transport protocol engineered
+   for uncoordinated, collision-prone wireless meshes.  By pairing a
+   16-byte register-aligned wire header with deterministic virtual
+   padding and a two-stage algebraic decoder (GF(2) cycle syndrome
+   bit-flip repair followed by Capture and Successive Interference
+   Cancellation), Moonshine recovers colliding broadcasts, repairs RF
+   payload bit errors in place, and combines partial receptions across
+   multiple repeaters without handshakes, acknowledgments, or routing
+   state.  In this base transport specification, bundle integrity is
+   validated via a standard inner CRC-32.
+
+Status of This Memo
+
+   This Internet-Draft is submitted in full conformance with the
+   provisions of BCP 78 and BCP 79.
+
+   Internet-Drafts are working documents of the Internet Engineering
+   Task Force (IETF).  Note that other groups may also distribute
+   working documents as Internet-Drafts.
+
+   Internet-Drafts are draft documents valid for a maximum of six months
+   and may be updated, replaced, or obsoleted by other documents at any
+   time.  It is inappropriate to use Internet-Drafts as reference
+   material or to cite them other than as "work in progress."
+
+Table of Contents
+
+   1.  Introduction  . . . . . . . . . . . . . . . . . . . . . . . .   2
+   2.  Terminology and Requirements Language . . . . . . . . . . . .   2
+   3.  Wire Format & Two-Tier Block Sizing . . . . . . . . . . . . .   3
+     3.1.  16-Byte Register-Aligned Header . . . . . . . . . . . . .   3
+     3.2.  Two-Tier Block Sizing & Virtual Padding . . . . . . . . .   4
+     3.3.  Inner CRC-32 Check  . . . . . . . . . . . . . . . . . . .   4
+   4.  Deterministic Generator Mask Phases . . . . . . . . . . . . .   5
+     4.1.  Phase 0: Global Parity Bookend (pork == 0)  . . . . . . .   5
+     4.2.  Phase 1a: Explicit CRC Hub Seed (pork == 1) . . . . . . .   5
+     4.3.  Phase 1b: Anchored Systematic Singletons (2 ..= N + 1)  .   5
+     4.4.  Phase 2: Primary Degree-2 Hamiltonian Cycle . . . . . . .   5
+     4.5.  Phase 3: Degree-3 Sliding-Window Cycle (lap = 0)  . . . .   6
+     4.6.  Phase 4: Infinite Alternating Multi-Lap Tail  . . . . . .   6
+   5.  Broadcast Sequence Requirements & Scheduling  . . . . . . . .   6
+   6.  Two-Stage Zero-Heap Receiver Architecture . . . . . . . . . .   7
+     6.1.  Stage 1: Generalized N-Cycle Syndrome Bit-Flip Repair . .   7
+     6.2.  Stage 2: Cohort Isolation, Capture & SIC  . . . . . . . .   8
+   7.  Security Considerations . . . . . . . . . . . . . . . . . . .   8
+   8.  References  . . . . . . . . . . . . . . . . . . . . . . . . .   9
+
+1.  Introduction
+
+   Low-power wireless meshes frequently suffer from hidden-node
+   collisions, burst RF bit errors, and asymmetric multi-hop paths.
+   Moonshine eliminates coordination overhead by turning every packet
+   into a self-describing linear projection over GF(2).  Receivers
+   buffer incoming frames by bundle length, repair bit errors via
+   nullspace cycles, isolate streams via cohort keys, and separate
+   colliding broadcasts via Iterative Distillation and Successive
+   Interference Cancellation (SIC).
+
+2.  Terminology and Requirements Language
+
+   The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT",
+   "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and
+   "OPTIONAL" in this document are to be interpreted as described in
+   BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all
+   capitals, as shown here.
+
+   Active Data Blocks (N):
+      The number of W-bit blocks (N = full_data_blocks) spanning the
+      application payload plus trailing 4-byte CRC-32.
+
+   Anchor Block (anchor_bit):
+      Block index K - 1, deterministically padded with `(K - 1) as u8`
+      and included in every transmitted generator mask.
+
+3.  Wire Format & Two-Tier Block Sizing
+
+3.1.  16-Byte Register-Aligned Header
+
+   Every Moonshine wire frame MUST begin with a 16-byte (4 x u32)
+   little-endian header so the payload immediately following is 32-bit
+   aligned for zero-copy word XOR operations:
+
+    0                   1                   2                   3
+    0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
+   +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+   |                    tx_node_id (Low 32 bits)                   |
+   +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+   |                   tx_node_id (High 32 bits)                   |
+   +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+   |                      stream_id (32 bits)                      |
+   +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+   |    bundle_len - 1     |         pork          |  crc7_hdr   |F|
+   +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+   |                                                               |
+   +                  symbol_data (sym_bytes octets)               +
+   |                                                               |
+   +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+
+   tx_node_id (64 bits):
+      Hop-local identifier of the transmitting or relaying node.
+
+   stream_id (32 bits):
+      Random non-zero bundle identifier selected by the origin node
+      and preserved unchanged by repeaters.
+
+   bundle_len - 1 (12 bits, bits 11..0 of Word 3):
+      Payload byte length minus 1 (`0..=4095` -> `1..=4096` octets).
+
+   pork (12 bits, bits 23..12 of Word 3):
+      Deterministic equation index / nonce (`0..=4095`).
+
+   crc7_hdr (7 bits, bits 30..24 of Word 3):
+      CRC-7 (polynomial x^7 + x^3 + 1) over all 121 header bits.
+
+   F (1 bit, bit 31 of Word 3):
+      Reserved control flag (MUST be 0 for standard frames).
+
+3.2.  Two-Tier Block Sizing & Virtual Padding
+
+   Let `encoded_len = bundle_len + 4`.  Bundles map to two fixed block
+   counts K:
+
+   *  Tier A (`1 <= bundle_len <= 1360` B): K = 32 blocks, `sym_bytes`
+      in `4..=44` (multiple of 4).
+   *  Tier B (`1361 <= bundle_len <= 4096` B): K = 96 blocks,
+      `sym_bytes` in `16..=44` (multiple of 4).
+
+   Let N = ceil(encoded_len / sym_bytes) and `crc_block = N - 1`.
+   Trailing blocks `N..K` are virtually padded with `block_id as u8`
+   and never transmitted; `anchor_bit = K - 1` is set in every mask
+   and stripped upon receipt.
+
+3.3.  Inner CRC-32 Check
+
+   Prior to encoding, an IEEE 802.3 CRC-32 (non-zero offset
+   0xFFFFFFFF) is appended to the `bundle_len` payload bytes.  Because
+   even-way XOR superpositions of valid messages produce residue
+   0xFFFFFFFF != 0, two-way cross-stream superpositions cannot falsely
+   pass CRC-32 verification.
+
+4.  Deterministic Generator Mask Phases
+
+   Let `salted_id = tx_node_id ^ (stream_id as u64).rotate_left(17)`
+   and `p = pork & 0x0FFF`.  Every packet sets `anchor_bit = K - 1`:
+
+4.1.  Phase 0: Global Parity Bookend (pork == 0)
+
+   Sets all active blocks `0..N` plus `anchor_bit`.
+
+4.2.  Phase 1a: Explicit CRC Hub Seed (pork == 1)
+
+   Sets `{crc_block, anchor_bit}` to seed O(1) peeling.
+
+4.3.  Phase 1b: Anchored Systematic Singletons (2 <= pork <= N + 1)
+
+   Sets `{p - 2, anchor_bit}` for block `b = p - 2` (`0..N`).
+
+4.4.  Phase 2: Primary Degree-2 Hamiltonian Cycle (N + 2 <= pork <= 2N + 1)
+
+   Walks a `salted_id`-derived coprime-strided Hamiltonian cycle
+   `{prev_block, curr_block, anchor_bit}` over `0..=crc_block`.
+
+4.5.  Phase 3: Degree-3 Sliding-Window Cycle (2N + 2 <= pork <= 3N + 1)
+
+   Walks an independent `salted_id`-derived coprime-strided 3-block
+   sliding window `{b0, b1, b2, anchor_bit}` over `0..N` (`lap = 0`).
+
+4.6.  Phase 4: Infinite Alternating Multi-Lap Tail (pork >= 3N + 2)
+
+   Let `tail_idx = p - (3N + 2)`.  Even `tail_idx` (`(tail_idx & 1)
+   == 0`) emits a degree-2 cycle link; odd `tail_idx` emits a degree-3
+   window link.  Each new lap `lap = (tail_idx / N) + 1` re-salts its
+   coprime stride and offset with `lap`.
+
+5.  Broadcast Sequence Requirements & Scheduling
+
+   1.  Full Column Coverage: Received masks MUST cover every block
+       `0..N`.
+   2.  Full GF(2) Rank: Received equations (after stripping
+       `anchor_bit`) MUST span rank N over GF(2).
+   3.  Even-Cycle Breaking: A decodable sequence MUST include at least
+       one odd-weight equation over `0..N` (Phase 1a, 1b, or 3/4
+       deg-3) because a closed degree-2 cycle has rank N - 1.
+   4.  Overdetermined Surplus (`>= N + 2` Packets): Transmitters SHOULD
+       emit at least N + 2 unique packets so receivers verify R >= 1..2
+       overdetermined equations prior to CRC-32 evaluation.
+   5.  Nonce Uniqueness: A transmitter MUST NOT emit two distinct
+       packets with identical `(tx_node_id, stream_id, pork)`.
+
+   Recommended Schedules: Origin nodes SHOULD broadcast `pork = 0`
+   followed by `gen_pork` (1:1:1 interleaving of Phase 1 singletons,
+   Phase 2 deg-2, and Phase 3 deg-3) up to a default 3N budget.
+   Repeaters SHOULD preserve `stream_id` and broadcast
+   `gen_short_pork_seg` (bijective deg-2 + deg-3 chains without
+   singletons) to maximize rank gain per relayed frame.
+
+6.  Two-Stage Zero-Heap Receiver Architecture
+6.1.  Stage 1: Generalized N-Cycle Syndrome Bit-Flip Repair
+Receivers group frames by bundle_len and search for N-packet
+nullspace cycles (coeff_1 ^ ... ^ coeff_n == 0).  Zero syndromes
+mark frames clean; corroborated non-zero syndromes within a single
+tx_node_id isolate and repair RF bit flips in place.
+6.2.  Stage 2: Cohort Isolation, Capture & SIC
+Receivers isolate cohorts by stream_id (or tx_node_id) to solve
+clean streams via O(1) peeling or incremental GF(2) echelon
+elimination.  When streams collide, Iterative Distillation
+separates candidates in a bounded C x K table (C = 2), verifies
+overdetermined parity equations plus CRC-32, and strips all
+packets of the solved bundle via SIC.
+7. Security Considerations
+Base Moonshine provides integrity against random RF corruption and
+uncoordinated collisions via CRC-7 and CRC-32, but does NOT provide
+cryptographic authenticity.  An active adversary who knows the
+linear code can compute a nullspace perturbation Delta != 0 that
+preserves CRC-32.  For adversarial environments, see Hardened
+Moonshine [draft-moonshine-hardened-00].
+8. References
+[RFC2119]  Bradner, S., "Key words for use in RFCs to Indicate
+Requirement Levels", BCP 14, RFC 2119, March 1997.
+[RFC8174]  Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC
+2119 Key Words", BCP 14, RFC 8174, May 2017.

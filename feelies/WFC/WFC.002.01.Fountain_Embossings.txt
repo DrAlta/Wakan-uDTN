@@ -1,0 +1,283 @@
+Wakan uDTN Working Group                                     M. Protocol
+Wakan-mented for Consideration: 002 Draft 01               December 2026
+Category: Experimental Specification
+Status: Working Draft
+
+     Fountain Embossings for Self-Notarization of Signatures to Their
+    Objects: Iterative Distillation and Freely Combinable GF(2) Algebra
+
+Abstract
+
+   This Wakan-mented for Consideration (WFC) specifies Fountain
+   Embossings for Self-Notarization of Signatures to Their Objects, an
+   algebraic framework developed for the Wakan uDTN project and
+   decoupled from any specific wireless framing or transport layer.  Just
+   as a physical notary embosses a raised seal directly into the fibers
+   of a page so a signature cannot be lifted onto another document, a
+   Fountain Embossing presses a cryptographic signature or witness seal
+   directly into the GF(2) algebraic structure of the target object.
+   This eliminates third-party notarization round-trips, restricts
+   expensive asymmetric cryptography strictly to the compact seal,
+   supports chunked streaming verification across massive datasets, and
+   allows verification certainty to be extended incrementally without
+   re-encoding from scratch.
+
+Status of This Memo
+
+   This document is a Wakan-mented for Consideration (WFC) produced for
+   the Wakan uDTN project.  It is not an IETF Internet-Draft or RFC.
+   Distribution and implementation of this specification are unlimited.
+
+Table of Contents
+
+   1.  Introduction & The Embossing Metaphor . . . . . . . . . . . .   2
+   2.  Terminology and Requirements Language . . . . . . . . . . . .   2
+   3.  Self-Notarizing Signatures to Their Objects . . . . . . . . .   3
+     3.1.  Embossing Construction Over GF(2) . . . . . . . . . . . .   3
+     3.2.  Elimination of Signature Lifting & Collision Replay . . .   3
+     3.3.  Trust Boundary & Reduction of Trusted Communication . . .   4
+   4.  Freely Combinable Embossings & Tunable Secrecy  . . . . . . .   4
+     4.1.  Homomorphic GF(2) Recombination . . . . . . . . . . . . .   4
+     4.2.  Tunable Secrecy Levels (Levels 0, 1, and 2) . . . . . . .   5
+   5.  Scale, Streaming & Incremental Certainty  . . . . . . . . . .   5
+     5.1.  Asymmetric Sealing Over Bulk Data . . . . . . . . . . . .   5
+     5.2.  Chunked Granularity & Streaming Verification  . . . . . .   6
+     5.3.  Incremental Certainty Extension . . . . . . . . . . . . .   6
+   6.  Iterative Distillation & Universal Stream Separation  . . . .   7
+     6.1.  No Packet Is Wasted . . . . . . . . . . . . . . . . . . .   7
+     6.2.  Bounded-Table Complexity: O(N * K * W)  . . . . . . . . .   7
+   7.  Information-Theoretic & Adversarial Bounds  . . . . . . . . .   7
+     7.1.  Compounded False-Decode Bound . . . . . . . . . . . . . .   7
+     7.2.  Finite Universe & Bounded-Work Guarantees . . . . . . . .   8
+   8.  Security Considerations . . . . . . . . . . . . . . . . . . .   8
+   9.  References  . . . . . . . . . . . . . . . . . . . . . . . . .   9
+
+1.  Introduction & The Embossing Metaphor
+
+   Conventional digital signatures and message authentication codes
+   treat authentication as a detachable suffix appended to a plaintext
+   object.  This separation introduces two fundamental vulnerabilities:
+   (1) signature lifting, where a valid signature blob is detached from
+   one object and spliced onto a colliding object, and (2) reliance on
+   external timestamping or notarization servers to bind context.
+
+   In physical notarization, a notary presses a raised embossing seal
+   directly into the fibers of a document so the signature is permanently
+   bound to that specific page and cannot be peeled off and moved to
+   another document.  Fountain Embossings perform that exact role
+   mathematically over GF(2):
+
+   *  The Cryptographic Seal (S) supplies the origin authority.
+   *  The Target Object (D) is the data being attested.
+   *  The Embossing y_i = <c_i, M> is the linear pressing that entangles
+      S directly into the algebraic fibers of D over GF(2).
+
+   Because the embossing itself binds the signature to its object, any
+   receiver collecting a sufficient set of embossings reconstructs and
+   self-notarizes the object directly—without third-party notary
+   authorities, trusted relays, or per-symbol authentication tags.
+
+2.  Terminology and Requirements Language
+
+   The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT",
+   "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and
+   "OPTIONAL" in this document are to be interpreted as described in
+   BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all
+   capitals, as shown here.
+
+   Source Object (M):
+      A vector M = (M[0], ..., M[K-1]) in (GF(2)^W)^K formed by
+      concatenating the Target Object, Origin Metadata, an L-bit Inner
+      Signature/Seal S, and deterministic padding blocks.
+
+   Embossing:
+      A pair (c, y) in GF(2)^K x GF(2)^W satisfying the inner product
+      y = sum_{b=0}^{K-1} c_b * M[b] over GF(2).  The embossing is the
+      algebraic pressing that binds S to D.
+
+   Self-Notarization:
+      The binding of a signature S to its specific object D via GF(2)
+      embossings such that reconstructing D from any rank-K + R subset
+      simultaneously proves S belongs exclusively to D without external
+      notary authorities or detachable signature trailers.  (Note: Self-
+      notarization binds origin authenticity to object integrity; it is
+      distinct from third-party timestamping protocols.)
+
+   Iterative Distillation:
+      A bounded-memory decoding algorithm that resolves M from an
+      unlabeled pool of N embossings using a fixed C x K candidate
+      table, peeling/echelon reduction, and overdetermined witness
+      filtering.
+
+3.  Self-Notarizing Signatures to Their Objects
+
+3.1.  Embossing Construction Over GF(2)
+
+   Given a Target Object D, Origin Identity ID, and L-bit Signature S
+   computed over (ID || D), the encoder constructs the K-block source
+   vector M such that S occupies the trailing active block(s).  Each
+   embossing (c_i, y_i) is generated by selecting a binary coefficient
+   vector c_i in GF(2)^K and computing y_i = <c_i, M>.
+
+3.2.  Elimination of Signature Lifting & Collision Replay
+
+   Because every embossing with Hamming weight wt(c_i) >= 2 linearly
+   XORs object blocks with signature blocks, S never appears in
+   isolation.  An adversary cannot lift S from Object D_1 and attach it
+   to Object D_2: any pool mixing embossings of D_1 and D_2 fails the
+   linear consistency checks on D_2's blocks and fails the inner
+   signature verification over (ID || D_2).
+
+3.3.  Trust Boundary & Reduction of Trusted Communication
+
+   Self-notarization shifts the trust boundary cleanly from network
+   infrastructure to the endpoint key:
+
+   *  Endpoint Key Trust Remains: The verifier still trusts the origin's
+      public key (or provisioned symmetric key) to attest that the
+      author is legitimate.
+   *  Zero Intermediary Trust: No trust is placed in third-party notary
+      servers, online ledgers, certificate authorities, or intermediate
+      relays forwarding and recombining embossings.
+   *  Minimal Trusted Communication: Instead of multi-round handshakes
+      with an external notary or per-hop authenticated routing, the
+      origin emits a single self-contained stream of embossings that
+      verifies locally at the receiver with zero extra round-trips.
+
+4.  Freely Combinable Embossings & Tunable Secrecy
+
+4.1.  Homomorphic GF(2) Recombination
+
+   Because y_i = <c_i, M> is linear over GF(2), any two embossings
+   (c_a, y_a) and (c_b, y_b) of the same source object M MAY be
+   freely combined by any untrusted intermediary into a new valid
+   embossing:
+
+      (c_new, y_new) = (c_a ^ c_b, y_a ^ y_b)
+
+   Similarly, disjoint subsets of embossings collected across
+   independent uDTN storage nodes, time windows, or network paths
+   combine additively toward full rank K.
+
+4.2.  Tunable Secrecy Levels (Levels 0, 1, and 2)
+
+   An issuer controls the disclosure threshold of an embossing stream
+   strictly through the distribution of coefficient vectors c_i:
+
+   *  Level 0 (Systematic + Parity): Includes weight-1 projections
+      (after stripping known anchor blocks).  Individual blocks are
+      readable immediately upon receipt of their unit embossing.
+   *  Level 1 (All-or-Nothing Rank Threshold): Restricts all emitted
+      embossings to wt(c_i) >= 2 (after anchor stripping).  No
+      individual block M[b] is exposed in the clear; an observer MUST
+      accumulate a full rank-K spanning set before inverting M.
+   *  Level 2 (Multi-Share Secret Splitting): Partitions a rank-K
+      basis across S independent shares/channels such that any subset
+      of S - 1 shares has GF(2) rank < K (information-theoretically
+      hiding M), while combining all S shares recovers M in full.
+
+5.  Scale, Streaming & Incremental Certainty
+
+5.1.  Asymmetric Sealing Over Bulk Data
+
+   For arbitrarily large objects (up to zettabyte scale), expensive
+   asymmetric cryptography is NEVER applied across the bulk payload:
+
+   1.  A fast collision-resistant symmetric hash (e.g., BLAKE3) reduces
+       the bulk object to a compact fixed-width digest.
+   2.  Asymmetric signing or encryption is applied ONLY once to that
+       compact seal S.
+   3.  The bulk object is embossed using keyless O(N * K * W) GF(2)
+       XOR operations, entangling the compact asymmetric seal across the
+       entire embossing stream.
+
+5.2.  Chunked Granularity & Streaming Verification
+
+   Rather than buffering an entire massive dataset before decrypting or
+   verifying a single global seal, an issuer MAY partition a large
+   object into independent K-block source vectors M_1, M_2, ..., M_m,
+   each carrying its own compact seal (or anchored to a streaming
+   Merkle/BLAKE3 tree root in M_1):
+• Constant O(K * W) Memory: Receivers reconstruct, verify, and
+release each chunk immediately upon arrival without buffering the
+whole dataset.
+• Tunable Trust-vs-Overhead Granularity: Issuers choose chunk size
+to match their threat model—fine-grained chunks isolate any
+corrupted or adversarial injection to a single small record with
+immediate verification, while coarse-grained chunks amortize a
+single asymmetric operation across large spans of data.
+
+5.3.  Incremental Certainty Extension
+Because embossings form a rateless linear space over GF(2), increasing
+verification certainty later NEVER requires re-encoding or
+restarting from scratch:
+• Additive Assurance: If an issuer or receiver determines that
+higher assurance is needed (due to elevated interference, high
+collision density, or stricter policy), the sender simply emits
+additional embossings (c_{k+1}, y_{k+1}), ... from the exact same
+source vector M.
+• Stacking Witness Power: Every additional unique embossing R
+multiplies false-decode rejection by 2^-W on top of all previously
+received embossings, while receivers ingest the new equations
+incrementally into their existing candidate table.
+
+6. Iterative Distillation & Universal Stream Separation
+
+6.1.  No Packet Is Wasted
+In a mixed pool containing embossings from multiple source objects
+M_1, ..., M_m, there is no such thing as a redundant embossing.
+Even when an embossing (c_i, y_i) is linearly dependent on M_1's
+solved basis and adds zero new pivot rank:
+1. It acts as an independent W-bit witness (<c_i, M'> == y_i)
+that prunes cross-stream hybrid candidates in the C x K table.
+2. It forms nullspace cycles (sum c_i == 0) that detect and repair
+symbol corruption prior to distillation.
+3. Once M_1 is verified, (c_i, y_i) is algebraically stripped
+(<c_i, M_1> == y_i), cleanly removing M_1's interference.
+
+6.2.  Bounded-Table Complexity: O(N * K * W)
+Joint Gaussian elimination over M colliding streams scales as
+Omega(M^3 * K^3).  Iterative Distillation restricts candidate
+storage to a fixed C x K table (typically C = 2), bounding per-pass
+peeling and witness validation over a pool of N embossings to
+O(N * K * W) word operations and O(K * W) working memory.
+
+7. Information-Theoretic & Adversarial Bounds
+
+7.1.  Compounded False-Decode Bound
+Let R denote the number of independent embossings in the pool
+outside a candidate M''s rank-K basis, U <= K the number of
+unpeeled blocks in the C x K table, and L the bit-length of the
+inner witness oracle V.  Against uncoordinated collisions and
+blind noise, the false-decode probability is bounded by:
+Pr[False Decode] <= (N * C^U) / 2^(R * W + L)
+Each extra unique embossing R multiplies false-candidate rejection
+by 2^-W before the L-bit oracle V is even invoked.
+
+7.2.  Finite Universe & Bounded-Work Guarantees
+For fixed K and W, the universal set of all possible embossings
+GF(2)^K x GF(2)^W is strictly finite (size 2^(K + W)).  If an
+adversary floods the pool with every non-target embossing while
+preserving M's symbols, decoding soundness remains unchanged; the
+adversary's worst-case impact is bounded search work (capped by
+C^K and implementation search limits) or eviction if injection
+exceeds physical buffer capacity.
+
+8. Security Considerations
+
+When V is a linear function over GF(2) (such as an unkeyed CRC),
+an active adversary can solve for a nullspace perturbation Delta != 0
+satisfying <c_i, Delta> == 0 and V(M ^ Delta) == true.  To prevent
+targeted hybrid forgery, V MUST be instantiated with a non-linear
+cryptographic signature or keyed MAC as specified in [WFC-003].
+
+9. References
+
+[RFC2119]  Bradner, S., "Key words for use in RFCs to Indicate
+Requirement Levels", BCP 14, RFC 2119, March 1997.
+[RFC8174]  Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC
+2119 Key Words", BCP 14, RFC 8174, May 2017.
+[WFC-003]  Protocol, M., "Hardened Moonshine: Self-Notarizing
+Wireless Mesh Transport Using Cryptographic Signature
+Embossings", Wakan uDTN Working Group, WFC-003,
+December 2026.

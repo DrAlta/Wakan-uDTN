@@ -7,7 +7,7 @@ mod quantize;
 pub use quantize::TruncatedFmhId;
 
 #[cfg(feature = "conflu")]
-use crate::wakan::modules::conflu::{ConfluSketch, PrecisionTier, TruncatedConfluKey};
+use crate::wakan::modules::conflu::{ConfluId, PrecisionTier, TruncatedConfluKey};
 
 #[cfg(feature = "conflu")]
 impl TruncatedConfluKey for TruncatedFmhId {
@@ -43,7 +43,7 @@ impl TruncatedConfluKey for TruncatedFmhId {
 }
 
 #[cfg(feature = "conflu")]
-impl ConfluSketch for FracMinHashId {
+impl ConfluId for FracMinHashId {
     type Truncated = TruncatedFmhId;
 
     fn from_nodes<I: IntoIterator<Item = u64>>(nodes: I) -> Option<Self> {

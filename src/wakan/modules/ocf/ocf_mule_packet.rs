@@ -2,7 +2,7 @@
 
 use crate::{
     wakan::modules::{
-        conflu::{ConfluKey, ConfluSketch, PrecisionTier, TruncatedConfluKey},
+        conflu::{ConfluId, ConfluKey, PrecisionTier, TruncatedConfluKey},
         ocf::BundleTarget,
     },
     wakan_sim::{NodeId, Time},
@@ -10,7 +10,7 @@ use crate::{
 
 /// Bundle routed by [`super::OcfRouter`] over the on-demand Wi-Fi mule plane.
 #[derive(Debug, Clone)]
-pub struct OcfBundle<S: ConfluSketch> {
+pub struct OcfBundle<S: ConfluId> {
     /// Globally unique bundle identifier (`(src_u64 << 32) | seq`).
     pub id: u64,
     /// 64-bit node identifier of the original bundle creator.
@@ -30,7 +30,7 @@ pub struct OcfBundle<S: ConfluSketch> {
     pub visited_custodians: ConfluKey<S>,
 }
 
-impl<S: ConfluSketch> OcfBundle<S> {
+impl<S: ConfluId> OcfBundle<S> {
     /// Records `node_id` into `visited_custodians` by merging its sketch into the 8-byte key.
     pub fn record_custodian(&mut self, node_id: u64) {
         let mut sketch = self.visited_custodians.rehydrate();
@@ -46,13 +46,13 @@ impl<S: ConfluSketch> OcfBundle<S> {
             return false;
         };
         let node_q = node_sketch.truncate(PrecisionTier::Bits64);
-        node_q.containment(&self.visited_custodians) >= 0.99
+        node_q.containment(&self.visited_custodians) >= 0.95
     }
 }
 
 /// Packets transmitted over the high-speed, on-demand Data / Mule Plane (e.g., Wi-Fi).
 #[derive(Debug, Clone)]
-pub enum OcfMulePacket<S: ConfluSketch> {
+pub enum OcfMulePacket<S: ConfluId> {
     /// Transfers custody of an [`OcfBundle`] across a confirmed Wi-Fi rendezvous window.
     WiFiData {
         /// Simulator node ID of the sender.
@@ -77,7 +77,7 @@ pub enum OcfMulePacket<S: ConfluSketch> {
     },
 }
 
-impl<S: ConfluSketch> OcfMulePacket<S> {
+impl<S: ConfluId> OcfMulePacket<S> {
     /// Returns the simulator [`NodeId`] of the packet sender.
     pub fn sender(&self) -> &NodeId {
         match self {

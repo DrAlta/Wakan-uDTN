@@ -1,0 +1,306 @@
+Wakan uDTN Working Group                                     M. Protocol
+Wakan-mented for Consideration: 004 Draft 01               December 2026
+Intended status: Experimental
+Expires: July 4, 2027
+
+
+   Local Neighborhood Minimum Spanning Tree (LNMST) Topology Control
+
+Abstract
+
+   This document specifies the Local Neighborhood Minimum Spanning Tree
+   (LNMST) topology control protocol for Mobile Ad-hoc Networks (MANETs).
+   Extending the classical Local Minimum Spanning Tree (LMST) algorithm,
+   LNMST enables each node to construct a bounded-degree, connectivity-
+   preserving local spanning tree over a multi-hop neighborhood view
+   using periodic and event-triggered beacons.  To minimize wireless
+   airtime and avoid MTU fragmentation, LNMST introduces a reactive
+   failure-propagation mechanism with shared-neighbor pruning and an
+   MTU-bounded, MST-prioritized link-packing heuristic grounded in the
+   cycle property of Euclidean minimum spanning trees.
+
+
+Table of Contents
+
+   1.  Introduction  . . . . . . . . . . . . . . . . . . . . . . . .   2
+   2.  Terminology and Requirements Language . . . . . . . . . . . .   2
+   3.  Link Weight Function and Local MST Construction . . . . . . .   2
+   4.  LNMST Beacon Format and MTU Packing Heuristic . . . . . . . .   3
+       4.1.  Beacon Structure  . . . . . . . . . . . . . . . . . . .   3
+       4.2.  MTU-Bounded MST-Prioritized Packing Heuristic . . . . .   4
+       4.3.  Theoretical Justification of the Heuristic  . . . . . .   4
+   5.  Reactive Failure Propagation and Shared-Neighbor Pruning  . .   5
+       5.1.  Failure Detection and Hold-Down Coalescing  . . . . . .   5
+       5.2.  Conditional Rebroadcasting  . . . . . . . . . . . . . .   5
+       5.3.  Shared-Neighbor Pruning . . . . . . . . . . . . . . . .   6
+   6.  Bidirectional Topology Reduction  . . . . . . . . . . . . . .   6
+   7.  Formal Safety and Convergence Properties  . . . . . . . . . .   6
+   8.  Security Considerations . . . . . . . . . . . . . . . . . . .   7
+   9.  References  . . . . . . . . . . . . . . . . . . . . . . . . .   7
+
+1.  Introduction
+
+   In wireless multihop ad-hoc networks (MANETs), transmitting at
+   maximum radio power creates high MAC-layer contention, exposed and
+   hidden terminal collisions, and excessive energy drain.  Topology
+   control addresses this by selecting a sparse, symmetric subset of
+   physical wireless links that preserves global network connectivity.
+
+   The Local Minimum Spanning Tree (LMST) algorithm [LHS05] allows each
+   node to independently compute a local Minimum Spanning Tree (MST)
+   over its one-hop visible neighborhood and retain only one-hop on-tree
+   neighbors.  However, standard LMST relies solely on periodic Hello
+   timers to detect link breaks and restricts local computation to a
+   strictly one-hop radius.
+
+   This specification defines Local Neighborhood Minimum Spanning Tree
+   (LNMST), which extends LMST with:
+   1.  Multi-hop neighborhood awareness bounded strictly by a single
+       wireless frame Maximum Transmission Unit (MTU).
+   2.  An MST-prioritized beacon packing heuristic that maximizes
+       structural overlap between adjacent nodes' local MSTs.
+   3.  Event-triggered failure propagation with hold-down coalescing
+       and two-hop shared-neighbor pruning.
+
+2.  Terminology and Requirements Language
+
+   The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT",
+   "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and
+   "OPTIONAL" in this document are to be interpreted as described in
+   BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all
+   capitals, as shown here.
+
+   Visible Neighborhood (NV_u):  The set of nodes within maximum
+      transmission range d_max of node u.
+   Local Neighborhood Map (G_u):  The weighted undirected graph known to
+      node u, consisting of NV_u plus wider-neighborhood links learned
+      from received LNMST beacons, minus links marked as failed.
+   Local MST (T_u):  The unique minimum spanning tree computed by node u
+      over its Local Neighborhood Map G_u.
+
+3.  Link Weight Function and Local MST Construction
+
+   To ensure that adjacent nodes independently compute consistent local
+   spanning trees without centralized coordination, all nodes MUST use a
+   strict total ordering over link weights to guarantee uniqueness of
+   T_u.
+
+   Given two undirected links e_1 = (u_1, v_1) and e_2 = (u_2, v_2)
+   with physical link costs d(e_1) and d(e_2) (e.g., Euclidean distance
+   or inverse link quality), node u MUST order e_1 > e_2 if and only if:
+
+      1. d(e_1) > d(e_2), OR
+      2. d(e_1) = d(e_2) AND max(id(u_1), id(v_1)) >
+         max(id(u_2), id(v_2)), OR
+      3. d(e_1) = d(e_2) AND max(id(u_1), id(v_1)) =
+         max(id(u_2), id(v_2)) AND min(id(u_1), id(v_1)) >
+         min(id(u_2), id(v_2)).
+
+   Because node identifiers are globally unique, this tie-broken weight
+   function d' induces a strict total order on all edges, guaranteeing
+   that T_u is unique [LHS05].
+
+4.  LNMST Beacon Format and MTU Packing Heuristic
+
+4.1.  Beacon Structure
+
+   Nodes transmit LNMST Beacons both periodically (every T_hello) and
+   on-demand following topology changes.  Each beacon emitted by node u
+   fits within a single link-layer MTU and contains:
+
+      0                   1                   2                   3
+      0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
+     +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+     |    Version    |     Flags     |  Failed Count |  Link Count   |
+     +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+     |                        Originator Node ID                     |
+     +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+     |                     Previous Sender Node ID                   |
+     +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+     |                  Explicit Failed Links (Variable)             |
+     +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+     |               Immediate Neighbors NV_u (Variable)             |
+     +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+     |         Prioritized MST & Padding Links (Up to MTU)           |
+     +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+
+   o  Originator Node ID: Unique identifier of the node generating the
+      beacon.
+   o  Previous Sender Node ID: Identifier of the neighbor from which a
+      triggered failure alert was received (set to Originator Node ID
+      for locally originated beacons), used for shared-neighbor pruning.
+   o  Explicit Failed Links: List of recently failed links (both
+      immediate and distant) that caused T_u to change.
+   o  Immediate Neighbors (NV_u): Complete current one-hop visible
+      neighbor set of node u, encoded as a list of (NeighborID,
+      LinkWeight) tuples (omitting u's own ID since it is fixed in
+      Originator Node ID).  Receiving neighbors MUST compare NV_u
+      against their cached neighbor list for u to implicitly infer both
+      one-hop link additions and deletions.
+   o  Prioritized MST & Padding Links: Additional wider-neighborhood
+      links encoded as (NodeID_A, NodeID_B, LinkWeight) tuples and
+      packed up to the remaining frame MTU capacity.
+
+4.2.  MTU-Bounded Frontier-Growth MST Packing Algorithm
+
+   When constructing an LNMST Beacon of maximum payload capacity B_MTU,
+   node u MUST allocate payload space as follows:
+
+   1.  Mandatory Control Header and Explicit Failed Links: Pack all newly
+       detected or newly propagated failed links affecting T_u.
+   2.  Mandatory Immediate Neighborhood (NV_u): Pack the complete current
+       one-hop visible neighbor set of node u (implicitly covering all
+       one-hop MST edges (u, v) in T_u).
+   3.  Outward Frontier Expansion Along T_u (Dijkstra-Order Packing):
+       a.  Initialize a min-priority queue Q (the working set) and a
+           distance map treeDist, setting treeDist[u] = 0 and
+           treeDist[v] = d(u, v) for each v in NV_u.
+       b.  For each v in NV_u, insert every MST edge e = (v, w) in T_u
+           not already in the beacon draft into Q, keyed by
+           treeDist[v] + d(v, w) (with tie-breaking via d').
+       c.  While Q is non-empty and remaining frame capacity >= sizeof(edge):
+           i.   Extract edge e = (x, y) with minimum key from Q.
+           ii.  If e is already in the beacon draft, continue.
+           iii. Append e to the beacon draft and set
+                treeDist[y] = min(treeDist[y], treeDist[x] + d(x, y)).
+           iv.  For each incident MST edge e' = (y, z) in T_u not yet in
+                the beacon draft, insert e' into Q with key
+                treeDist[y] + d(y, z).
+   4.  Opportunistic Padding Links: If Q becomes empty (all edges of T_u
+       have been packed) and remaining frame capacity >= sizeof(edge),
+       node u SHOULD pad the beacon with non-MST edges from G_u ordered
+       by increasing weight d' until B_MTU is reached.
+
+   A node MUST NOT fragment an LNMST Beacon across multiple link-layer
+   frames to carry wider-neighborhood links.
+
+4.3.  Theoretical Justification of the Frontier-Growth Heuristic
+
+   Growing the packed edge set outward from NV_u by shortest cumulative
+   tree-path distance treeDist(u, y) provides three structural guarantees:
+
+   o  Connected Subtree Prefix (No Orphaned Fragments): Because every
+      extracted edge (x, y) attaches to a node x already reached from u
+      in the beacon draft, any truncated prefix of the beacon forms a
+      single connected subtree rooted at u.  Receiving neighbors never
+      waste frame bytes on isolated distant edges disconnected from u.
+   o  Maximal Overlap with Neighbor Local MSTs: By the MST Cycle Property
+      (Lemma 1 of [LHS05]), shorter links have the lowest weights d' and
+      are selected identically across overlapping local MSTs.  Expanding a
+      metric ball of radius R around u along T_u prioritizes the exact
+      short-range tree edges shared with adjacent neighbors w in NV_u
+      (whose local degree is bounded by 6 per Theorem 1 of [LHS05]).
+   o  Zero-Cost Backup Visibility via Padding: Once T_u is exhausted,
+      packing remaining MTU bytes with non-MST edges disseminates
+      candidate replacement edges without increasing packet count or
+      MAC-layer channel contention.
+
+5.  Reactive Failure Propagation and Shared-Neighbor Pruning
+
+5.1.  Failure Detection and Hold-Down Coalescing
+
+   When node u detects the failure of an immediate link (u, v) (via
+   link-layer acknowledgment timeout or missed Hello beacons), u SHOULD
+   start a short hold-down coalescing timer T_hold before transmitting a
+   triggered beacon.  During T_hold, any additional link failures
+   detected by u are batched into a single update.
+
+   Upon expiration of T_hold, node u updates G_u, recomputes T_u, and
+   broadcasts a triggered LNMST Beacon if and only if T_u changed.
+
+5.2.  Conditional Rebroadcasting
+
+   When node w receives an LNMST Beacon from sender s containing
+   Explicit Failed Links F and updated topology links:
+
+   1.  Node w updates its Local Neighborhood Map G_w with any newly
+       reported failures in F, diffs s's Immediate Neighbors NV_s
+       against its cached view, and incorporates newly advertised links.
+       If an immediate link (s, x) appears in s's fresh NV_s and is not
+       listed in F, node w MUST remove (s, x) from its known-failed set
+       and restore it in G_w.  For non-adjacent wider-neighborhood links
+       (y, z) not incident to s, node w MUST NOT clear (y, z) from its
+       known-failed set unless a fresh beacon originates from y or z, or
+       the local failure entry expires after T_fail_ttl.
+   2.  Node w recomputes its local MST T_w over G_w.
+   3.  If F contains at least one failure not previously recorded by w
+       AND T_w differs from w's previous local MST, node w MUST schedule
+       a triggered beacon (subject to T_hold) propagating the novel
+       failure(s).
+   4.  If all failures in F were already known to w, OR if T_w did not
+       change, node w MUST NOT rebroadcast the failure alert.
+
+5.3.  Shared-Neighbor Pruning
+
+   To prevent redundant transmissions in dense wireless clusters, when
+   node w rebroadcasts a failure alert originally received from sender s,
+   node w MUST prune recipients that are already direct neighbors of s:
+
+      TargetRecipients(w, s) = NV_w \ (NV_s U {s})
+
+   If TargetRecipients(w, s) is empty, node w SHOULD suppress the
+   rebroadcast entirely.  Otherwise, node w MAY encode the target subset
+   or rely on directional/scheduled transmission so shared neighbors
+   avoid redundant processing.
+
+6.  Bidirectional Topology Reduction
+
+   Because local MST neighborhoods are asymmetric (v in NV_u does not
+   guarantee NV_u = NV_v), the raw directed topology G_0 = {(u, v) :
+   v in T_u} MAY contain unidirectional links.  Implementations MUST
+   convert G_0 into a symmetric undirected topology using one of the two
+   connectivity-preserving reductions defined in [LHS05]:
+
+   o  G_0^- (Link Removal, RECOMMENDED): Retain edge (u, v) if and only
+      if v is in T_u AND u is in T_v.  Because every LNMST Beacon from
+      neighbor v packs NV_v first (followed by T_v in outward frontier
+      order per Section 4.2), all one-hop edges (v, u) in T_v appear at
+      the front of v's beacon, allowing node u to verify u in T_v
+      without transmitting dedicated probe packets.  G_0^- minimizes node
+      degree (<= 6) and MAC contention while preserving global
+      connectivity (Theorem 4 of [LHS05]).
+   o  G_0^+ (Link Addition): Retain edge (u, v) if v is in T_u OR u is
+      in T_v.  G_0^+ increases path redundancy while preserving degree
+      bound <= 6 (Theorem 3 of [LHS05]).
+
+7.  Formal Safety and Convergence Properties
+
+   The LNMST protocol satisfies the following formally verified
+   properties (machine-checked in Lean 4):
+
+   1.  Self-Damping Termination: Because a node rebroadcasts a failure
+       alert e only if e was not yet in its known-failed set and
+       removing e alters T_w, the lexicographic measure (uninformedNodes,
+       pendingBeacons) strictly decreases on every control step.  Every
+       failure wave terminates in at most |V| transmissions.
+   2.  Post-Mobility Convergence: Once physical node mobility ceases at
+       time t_stable, all active failure waves quiesce within at most
+       |V| hops, and within one periodic Hello interval T_hello, all
+       nodes converge to the symmetric, connected LNMST topology G_0^-
+       (or G_0^+).
+   3.  Churn-Invariant Routing Safety: When paired with source-tracked
+       hierarchical tree routing, monotonic packet-header state
+       guarantees loop-freedom and bounded concurrent traffic even
+       while LNMST links are actively changing mid-flight.
+
+8.  Security Considerations
+
+   Forged LNMST Beacons advertising false link failures or fabricated
+   wider-neighborhood links could cause nodes to exclude valid links or
+   induce unnecessary failure rebroadcasts.  Deployments in untrusted
+   environments SHOULD authenticate beacons using link-layer or network-
+   layer message authentication codes (MACs) and rate-limit triggered
+   beacons per neighbor.
+
+9.  References
+
+   [LHS05]    Li, N., Hou, J. C., and L. Sha, "Design and Analysis of
+              an MST-Based Topology Control Algorithm", IEEE
+              Transactions on Wireless Communications, Vol. 4, No. 3,
+              pp. 1195-1206, May 2005.
+
+   [RFC2119]  Bradner, S., "Key words for use in RFCs to Indicate
+              Requirement Levels", BCP 14, RFC 2119, March 1997.
+
+   [RFC8174]  Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC
+              2119 Key Words", BCP 14, RFC 8174, May 2017.

@@ -1,6 +1,6 @@
 use crate::{
     wakan::modules::{
-        conflu::{CarrierBid, ConfluKey, ConfluSketch, PheromoneTrail},
+        conflu::{CarrierBid, ConfluId, ConfluKey, PheromoneTrail},
         ocf::BundleTarget,
     },
     wakan_sim::NodeId,
@@ -8,7 +8,7 @@ use crate::{
 
 /// Packets transmitted over the long-range, low-bandwidth Control Plane (e.g., LoRa).
 #[derive(Debug, Clone)]
-pub enum OcfControlPlanePacket<S: ConfluSketch> {
+pub enum OcfControlPlanePacket<S: ConfluId> {
     LoRaBeacon {
         from: NodeId,
         from_u64: u64,
@@ -46,7 +46,7 @@ pub enum OcfControlPlanePacket<S: ConfluSketch> {
     },
 }
 
-impl<S: ConfluSketch> OcfControlPlanePacket<S> {
+impl<S: ConfluId> OcfControlPlanePacket<S> {
     pub fn sender(&self) -> &NodeId {
         match self {
             Self::LoRaBeacon { from, .. }

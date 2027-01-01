@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use qol::logy;
 
 use crate::wakan::modules::conflu::{
-    CarrierBid, CliqueState, ConfluGraph, ConfluKey, ConfluSession, ConfluSketch, LeaveOutcome,
+    CarrierBid, CliqueState, ConfluGraph, ConfluId, ConfluKey, ConfluSession, LeaveOutcome,
     MeetingCounts, PheromoneHop, PheromoneTrail, PrecisionTier, RoutingTarget, SettleOutcome,
     TruncatedConfluKey,
 };
@@ -40,7 +40,7 @@ struct ForgedWindow {
 /// scheduling: LoRa negotiates paths and forges contacts on demand, while Wi-Fi wakes
 /// strictly to transfer negotiated bundles.
 #[derive(Debug, Clone)]
-pub struct OcfRouter<S: ConfluSketch> {
+pub struct OcfRouter<S: ConfluId> {
     /// Simulator-level node identifier.
     id: NodeId,
     /// 64-bit numeric node identifier used in sketches and routing tables.
@@ -80,7 +80,7 @@ pub struct OcfRouter<S: ConfluSketch> {
     next_evaporate: Time,
 }
 
-impl<S: ConfluSketch> OcfRouter<S> {
+impl<S: ConfluId> OcfRouter<S> {
     /// Creates a new [`OcfRouter`] for node `(id, id_u64)` using `cfg`.
     pub fn new(id: NodeId, id_u64: u64, cfg: OcfConfig) -> Self {
         Self {

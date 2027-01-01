@@ -4,18 +4,18 @@
 //! unbiased set union and predicts subscriber presence inside candidate gatherings using
 //! set containment.
 
-use crate::wakan::modules::conflu::{ConfluSketch, TruncatedConfluKey};
+use crate::wakan::modules::conflu::{ConfluId, TruncatedConfluKey};
 
 /// Tracks a pub/sub topic's subscriber community (`CliqueId`) and estimated member count.
 #[derive(Debug, Clone, PartialEq)]
-pub struct CliqueState<S: ConfluSketch> {
+pub struct CliqueState<S: ConfluId> {
     /// Union-merged adaptive sketch of observed subscribers for this topic.
     pub sketch: S,
     /// Smoothed estimate of the total subscriber population size for this topic.
     pub est_size: f64,
 }
 
-impl<S: ConfluSketch> CliqueState<S> {
+impl<S: ConfluId> CliqueState<S> {
     /// Creates a new [`CliqueState`] from an initial subscriber observation sketch and count.
     pub fn new(initial_sketch: S, initial_k: usize) -> Self {
         let est = (initial_k.max(1) as f64).max(initial_sketch.estimated_cardinality());

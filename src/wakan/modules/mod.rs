@@ -4,6 +4,8 @@ pub mod approach;
 pub mod beacon_throttling;
 #[cfg(feature = "conflu")]
 pub mod conflu;
+#[cfg(feature = "conflu_sketch")]
+pub mod conflu_sketch;
 #[cfg(feature = "frac_min_hash")]
 pub mod frac_min_hash;
 #[cfg(feature = "inoculated_tree")]

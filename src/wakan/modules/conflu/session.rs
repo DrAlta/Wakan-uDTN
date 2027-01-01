@@ -63,7 +63,7 @@ impl PrecisionTier {
 /// `PheromoneHop`, and `OcfBundle::visited_custodians`.
 pub trait TruncatedConfluKey: Copy + Eq + Hash + std::fmt::Debug {
     /// Full-precision sketch type this key rehydrates into.
-    type Full: ConfluSketch<Truncated = Self>;
+    type Full: ConfluId<Truncated = Self>;
 
     /// Constructs an empty quantized key at `tier` (used as a zero-custodian fallback).
     fn empty(tier: PrecisionTier) -> Self;
@@ -86,7 +86,7 @@ pub trait TruncatedConfluKey: Copy + Eq + Hash + std::fmt::Debug {
 
 /// Full-precision neighborhood/community sketch backing `ConfluSession`, `CliqueState`,
 /// `ConfluGraph`, and `OcfRouter`.
-pub trait ConfluSketch: Clone + PartialEq + std::fmt::Debug {
+pub trait ConfluId: Clone + PartialEq + std::fmt::Debug {
     /// Associated wire-quantized key type (e.g., `TruncatedFmhId` or `TruncatedDistId`).
     type Truncated: TruncatedConfluKey<Full = Self>;
 
@@ -117,7 +117,7 @@ pub trait ConfluSketch: Clone + PartialEq + std::fmt::Debug {
 
 /// Outcome of flushing settled `newbies` after the adaptive arrival window expires.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SettleOutcome<S: ConfluSketch> {
+pub enum SettleOutcome<S: ConfluId> {
     /// No pending newbies to process.
     NoChange,
     /// Initial `Conflu` formed from a solo state, or arriving peers merged into the current party.
@@ -129,7 +129,7 @@ pub enum SettleOutcome<S: ConfluSketch> {
 
 /// Outcome of a peer disconnecting from the current [`ConfluSession`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LeaveOutcome<S: ConfluSketch> {
+pub enum LeaveOutcome<S: ConfluId> {
     /// The disconnected peer left the meeting spot; the local node remains in the same `Conflu`.
     PeerDeparted,
     /// The local node left the meeting spot behind; emits the finalized sketch of
@@ -143,7 +143,7 @@ pub enum LeaveOutcome<S: ConfluSketch> {
 /// Tracks active and historical neighborhood peers with a self-calibrating Welford
 /// `newbies` debounce window and [`ConfluSketch`] containment split detection.
 #[derive(Debug, Clone)]
-pub struct ConfluSession<S: ConfluSketch> {
+pub struct ConfluSession<S: ConfluId> {
     /// Identifier of the local node owning this session.
     self_id: u64,
     /// Established peer IDs currently present in the active `Conflu` or traveling party.
@@ -169,7 +169,7 @@ pub struct ConfluSession<S: ConfluSketch> {
     departure_threshold: f64,
 }
 
-impl<S: ConfluSketch> ConfluSession<S> {
+impl<S: ConfluId> ConfluSession<S> {
     /// Creates a new [`ConfluSession`] where Welford's inter-arrival state is seeded with
     /// `count = 1` such that `mean + 1 SD == beacon_interval`.
     ///

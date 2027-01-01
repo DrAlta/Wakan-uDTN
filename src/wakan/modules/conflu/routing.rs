@@ -3,11 +3,11 @@
 
 use std::cmp::Ordering;
 
-use crate::wakan::modules::conflu::{CliqueState, ConfluKey, ConfluSketch};
+use crate::wakan::modules::conflu::{CliqueState, ConfluId, ConfluKey};
 
 /// Routing destination: either a specific target node (`u64`) or a pub/sub [`CliqueState`].
 #[derive(Debug, Clone)]
-pub enum RoutingTarget<'a, S: ConfluSketch> {
+pub enum RoutingTarget<'a, S: ConfluId> {
     /// Unicast destination identified by its 64-bit node ID.
     Node(u64),
     /// Multicast / pub-sub community modeled by its accumulated [`CliqueState`].
@@ -40,7 +40,7 @@ impl Default for RoutingConfig {
 
 /// A peer's cooperative delivery bid announced over the LoRa control plane.
 #[derive(Debug, PartialEq)]
-pub struct CarrierBid<S: ConfluSketch> {
+pub struct CarrierBid<S: ConfluId> {
     /// 64-bit identifier of the bidding peer.
     pub peer_id: u64,
     /// Estimated end-to-end probability of delivering the bundle via `best_conflu`.
@@ -49,34 +49,34 @@ pub struct CarrierBid<S: ConfluSketch> {
     pub best_conflu: Option<ConfluKey<S>>,
 }
 
-impl<S: ConfluSketch> Clone for CarrierBid<S> {
+impl<S: ConfluId> Clone for CarrierBid<S> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<S: ConfluSketch> Copy for CarrierBid<S> {}
+impl<S: ConfluId> Copy for CarrierBid<S> {}
 
 /// Max-heap entry used by Dijkstra's Shortest-Path Tree initialization over product likelihoods.
 #[derive(Debug, PartialEq)]
-pub struct HeapEntry<S: ConfluSketch> {
+pub struct HeapEntry<S: ConfluId> {
     /// Cumulative path probability in `[0.0, 1.0]`.
     pub prob: f64,
     /// Candidate `Conflu` vertex key.
     pub node: ConfluKey<S>,
 }
 
-impl<S: ConfluSketch> Clone for HeapEntry<S> {
+impl<S: ConfluId> Clone for HeapEntry<S> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<S: ConfluSketch> Copy for HeapEntry<S> {}
+impl<S: ConfluId> Copy for HeapEntry<S> {}
 
-impl<S: ConfluSketch> Eq for HeapEntry<S> {}
+impl<S: ConfluId> Eq for HeapEntry<S> {}
 
-impl<S: ConfluSketch> Ord for HeapEntry<S> {
+impl<S: ConfluId> Ord for HeapEntry<S> {
     fn cmp(&self, other: &Self) -> Ordering {
         self.prob
             .partial_cmp(&other.prob)
@@ -84,7 +84,7 @@ impl<S: ConfluSketch> Ord for HeapEntry<S> {
     }
 }
 
-impl<S: ConfluSketch> PartialOrd for HeapEntry<S> {
+impl<S: ConfluId> PartialOrd for HeapEntry<S> {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }

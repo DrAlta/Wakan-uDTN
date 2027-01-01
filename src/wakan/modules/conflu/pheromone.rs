@@ -8,12 +8,12 @@ use std::{
 };
 
 use crate::wakan::modules::conflu::{
-    CarrierBid, ConfluSketch, HeapEntry, PrecisionTier, RoutingConfig, RoutingTarget,
+    CarrierBid, ConfluId, HeapEntry, PrecisionTier, RoutingConfig, RoutingTarget,
     TruncatedConfluKey,
 };
 
 /// Canonical wire-quantized key (`S::Truncated`) indexing `Conflu` vertices.
-pub type ConfluKey<S> = <S as ConfluSketch>::Truncated;
+pub type ConfluKey<S> = <S as ConfluId>::Truncated;
 
 /// Learning rate used for exponential moving average (EMA) edge-weight updates in [`ConfluGraph`].
 const EDGE_EMA_ALPHA: f64 = 0.35;
@@ -56,7 +56,7 @@ impl LotteryRng {
 /// Whenever total stored tickets exceed `ticket_budget`, random weighted draws decrement
 /// entries so frequent, repeatable encounters survive while one-off meetings fade out.
 #[derive(Debug, Clone)]
-pub struct MeetingCounts<S: ConfluSketch> {
+pub struct MeetingCounts<S: ConfluId> {
     counts: HashMap<u64, HashMap<ConfluKey<S>, u8>>,
     total_tickets: u64,
     ticket_budget: u64,
@@ -64,7 +64,7 @@ pub struct MeetingCounts<S: ConfluSketch> {
     rng: LotteryRng,
 }
 
-impl<S: ConfluSketch> MeetingCounts<S> {
+impl<S: ConfluId> MeetingCounts<S> {
     /// Creates a new [`MeetingCounts`] table with a fixed `ticket_budget` and a
     /// symmetric containment threshold (`0.1..=0.99`) for snapping repeat visits to the
     /// same `Conflu`.
@@ -204,7 +204,7 @@ impl<S: ConfluSketch> MeetingCounts<S> {
 
 /// A single hop inside a multi-hop pheromone trail.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PheromoneHop<S: ConfluSketch> {
+pub struct PheromoneHop<S: ConfluId> {
     /// Distance-truncated identifier of the `Conflu` at this hop.
     pub conflu: ConfluKey<S>,
     /// Transition likelihood along this hop in `(0.0, 1.0]`.
@@ -213,12 +213,12 @@ pub struct PheromoneHop<S: ConfluSketch> {
 
 /// Ordered sequence of `Conflu` encounters (`C_0 -> C_1 -> ... -> C_tail`).
 #[derive(Debug, Clone, PartialEq)]
-pub struct PheromoneTrail<S: ConfluSketch> {
+pub struct PheromoneTrail<S: ConfluId> {
     /// Hops ordered from oldest (`0`) to most recent (`len - 1`).
     pub hops: Vec<PheromoneHop<S>>,
 }
 
-impl<S: ConfluSketch> PheromoneTrail<S> {
+impl<S: ConfluId> PheromoneTrail<S> {
     /// Wraps a sequence of [`PheromoneHop`]s into a [`PheromoneTrail`].
     pub fn new(hops: Vec<PheromoneHop<S>>) -> Self {
         Self { hops }
@@ -248,14 +248,14 @@ impl<S: ConfluSketch> PheromoneTrail<S> {
 /// Directed contact graph of `Conflu` transitions learned from local movements and
 /// backward-matched pheromone trails.
 #[derive(Debug, Clone)]
-pub struct ConfluGraph<S: ConfluSketch> {
+pub struct ConfluGraph<S: ConfluId> {
     /// Directed edge weights: `from_conflu -> (to_conflu -> transition_likelihood)`.
     pub(super) edges: HashMap<ConfluKey<S>, HashMap<ConfluKey<S>, f64>>,
     /// Minimum symmetric containment required to snap a `Conflu` onto an existing graph vertex.
     match_threshold: f64,
 }
 
-impl<S: ConfluSketch> ConfluGraph<S> {
+impl<S: ConfluId> ConfluGraph<S> {
     /// Creates an empty [`ConfluGraph`] with the given `match_threshold` (`0.1..=0.99`).
     pub fn new(match_threshold: f64) -> Self {
         Self {

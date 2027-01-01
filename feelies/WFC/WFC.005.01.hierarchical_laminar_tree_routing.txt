@@ -1,0 +1,288 @@
+Wakan uDTN Working Group                                     M. Protocol
+Wakan-mented for Consideration: 005 Draft 01               December 2026
+Intended status: Experimental
+Expires: July 4, 2027
+
+
+          Hierarchical Laminar Tree Routing (HLTR) Protocol
+
+Abstract
+
+   This document specifies the Hierarchical Laminar Tree Routing (HLTR)
+   protocol for Mobile Ad-hoc Networks (MANETs) and Delay-Tolerant
+   Networks (DTNs).  Operating over a laminar hierarchy of nested
+   spanning trees maintained by Local Neighborhood Minimum Spanning Tree
+   (LNMST) topology control, HLTR performs source-tracked, depth-first
+   search (DFS) routing with strict loop-freedom even during active
+   topology churn.  HLTR defines a packet-carried state header with
+   scoped per-tree visited sets, tabu tree pruning, and two configurable
+   subtree egress modes: Version A (single entry-point egress) and
+   Version B (multi-gateway edge-node egress).
+
+Table of Contents
+
+   1.  Introduction  . . . . . . . . . . . . . . . . . . . . . . . .   2
+   2.  Terminology and Requirements Language . . . . . . . . . . . .   2
+   3.  Laminar Tree Hierarchy and Edge Nodes . . . . . . . . . . . .   3
+       3.1.  Laminar Nesting Invariants  . . . . . . . . . . . . . .   3
+       3.2.  General Tree Edge Nodes . . . . . . . . . . . . . . . .   3
+   4.  HLTR Packet Header Format . . . . . . . . . . . . . . . . . .   4
+   5.  Forwarding and Escalation State Machine . . . . . . . . . . .   5
+       5.1.  Priority Forwarding Rules . . . . . . . . . . . . . . .   5
+       5.2.  Version A: Original Ingress Egress  . . . . . . . . . .   6
+       5.3.  Version B: All-Edge-Nodes Egress  . . . . . . . . . . .   6
+       5.4.  Churn Handling and Mid-Flight Packet Drops  . . . . . .   6
+   6.  Formal Safety, Concurrency, and Liveness Guarantees . . . . .   7
+   7.  Security Considerations . . . . . . . . . . . . . . . . . . .   7
+   8.  References  . . . . . . . . . . . . . . . . . . . . . . . . .   8
+
+1.  Introduction
+
+   Routing in dynamic wireless ad-hoc networks faces a fundamental
+   tension between control overhead and loop-freedom: reactive flooding
+   protocols incur high MAC-layer contention, while table-driven
+   protocols risk transient routing loops during topology churn.
+
+   The Hierarchical Laminar Tree Routing (HLTR) protocol resolves this
+   by operating over a laminar hierarchy of spanning trees constructed
+   on top of the symmetric, bounded-degree topology provided by LNMST
+   [WFC004].  Instead of relying on globally consistent routing tables
+   for safety, HLTR carries compact exploration state inside the packet
+   header.  This guarantees strict loop-freedom and bounded concurrent
+   traffic even while links break or move mid-flight, while ensuring
+   guaranteed delivery once the underlying LNMST topology stabilizes.
+
+2.  Terminology and Requirements Language
+
+   The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT",
+   "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and
+   "OPTIONAL" in this document are to be interpreted as described in
+   BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all
+   capitals, as shown here.
+
+   Root Spanning Tree (T_0):  The lowest-level spanning tree in the
+      hierarchy, which spans all reachable nodes in the network when
+      stabilized (V(T_0) = V).
+   Laminar Hierarchy (T):  A finite, strictly ordered set of spanning
+      trees T = {T_0, T_1, ..., T_m} of maximum nesting depth L, where
+      T_0 < T_1 < ... < T_m.
+   Edge Node (Boundary Gateway):  For any tree T_k in T, a node u in
+      V(T_k) that possesses at least one active link to a node w not
+      in V(T_k).
+   Tabu Tree Set (visitedTrees):  The cumulative set of TreeIds that a
+      search packet has already entered and exited, treated as failed
+      for the remainder of the search.
+
+3.  Laminar Tree Hierarchy and Edge Nodes
+
+3.1.  Laminar Nesting Invariants
+
+   HLTR organizes the network into a nested tree-of-trees hierarchy of
+   finite depth L over the undirected topology G_0^- (or G_0^+) maintained
+   by LNMST [WFC004].  In a stabilized network, the hierarchy MUST
+   satisfy the following laminar invariants:
+
+   1.  Global Root Coverage: The base tree T_0 spans the entire
+       connected graph (V(T_0) = V).
+   2.  Strict Ancestor Nesting: Every non-root tree T_child (T_child >
+       T_0) is a strict subset of a unique parent tree T_parent
+       (V(T_child) subset V(T_parent) and T_parent < T_child).
+   3.  Sibling Disjointness: Any two distinct trees T_i and T_j that do
+       not stand in an ancestor-descendant relationship MUST have
+       disjoint vertex sets (V(T_i) intersect V(T_j) = empty).
+
+   Because sibling trees never overlap, any node u in V belongs to a
+   unique linearly ordered chain of at most L nested trees.
+
+3.2.  General Tree Edge Nodes
+
+   For any tree T_k in T, a node u in V(T_k) is defined as an Edge Node
+   of T_k if and only if there exists at least one active neighbor w
+   such that (u, w) in E and w not in V(T_k):
+
+      EdgeNodes(T_k) = { u in V(T_k) | exists w in V: (u, w) in E
+                                       AND w not in V(T_k) }
+
+   Because the root tree T_0 spans the entire network (V(T_0) = V), no
+   nodes exist outside T_0; consequently, EdgeNodes(T_0) is always empty.
+   For any proper cluster tree T_k (T_k > T_0), EdgeNodes(T_k) defines
+   the exact set of boundary gateway nodes through which a packet may
+   transition between T_k and its parent tree T_parent.
+
+4.  HLTR Packet Header Format
+
+   Every HLTR search packet carries its own monotonic exploration state
+   in its header, eliminating per-search routing state on intermediate
+   nodes:
+
+      0                   1                   2                   3
+      0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
+     +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+
+     |    Version    |  Phase/Flags  |  ActiveDepth  |  TabuCount    |
+     +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+
+     |                           Search ID                           |
+     +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+
+     |                      Source Node ID (s)                       |
+     +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+
+     |                    Destination Node ID (d)                    |
+     +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+
+     |                     Current Tree ID (currTree)                |
+     +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+
+     |                   Visited Trees (visitedTrees)                |
+     +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+
+     |            Active Path Stacks (paths: TreeId -> Path)         |
+     +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+
+     |      Scoped Visited Nodes (visitedNodes: TreeId -> Set)       |
+     +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+
+   o  Phase/Flags: Encodes the current routing phase (0x01 = FindDest,
+      0x02 = ReturnToSrc) and egress mode (Version A vs. Version B).
+   o  Search ID: Unique identifier generated by source s to distinguish
+      concurrent searches.
+   o  Current Tree ID (currTree): Identifier of the spanning tree
+      currently being explored.
+   o  Visited Trees (visitedTrees): Cumulative list of higher TreeIds
+      already entered and exited during this search.
+   o  Active Path Stacks (paths): A map from each currently entered
+      ancestor TreeId to the active DFS path stack [curr, ..., entry]
+      within that tree.  Entries MUST be deleted upon exiting a tree.
+   o  Scoped Visited Nodes (visitedNodes): A map from each currently
+      entered ancestor TreeId to the set of NodeIds visited while
+      exploring that tree.  Entries MUST be initialized when entering a
+      tree and deleted when exiting that tree so prior exploration of a
+      failed child tree does not block traversal across its vertices
+      within a parent tree.
+
+5.  Forwarding and Escalation State Machine
+
+5.1.  Priority Forwarding Rules
+
+   When a node u receives or processes an HLTR packet in FindDest phase
+   on tree currTree:
+
+   1.  Destination Check: If u == d, the node transitions the packet to
+       ReturnToSrc phase (or delivers locally in Version B) and executes
+       egress processing.
+   2.  Tabu Pruning Check: If currTree is in visitedTrees, OR if u is
+       already present in visitedNodes[currTree] (during forward
+       exploration), the node MUST immediately drop the packet or report
+       failure for that branch.
+   3.  Escalate Up First: Node u checks whether u is a member of any
+       child tree T_child > currTree such that T_child is NOT in
+       visitedTrees.  If one or more such trees exist, node u MUST
+       escalate the packet into the highest eligible T_child:
+       a.  Set currTree = T_child.
+       b.  Initialize paths[T_child] = [u].
+       c.  Initialize visitedNodes[T_child] = {u}.
+   4.  Explore Current Tree: If no unvisited higher tree exists at u,
+       node u selects an adjacent neighbor v in T_currTree such that v
+       is NOT in visitedNodes[currTree], pushes v onto paths[currTree],
+       adds v to visitedNodes[currTree], and forwards the packet to v.
+   5.  Backtrack: If all neighbors of u in T_currTree are already in
+       visitedNodes[currTree] and paths[currTree] has depth >= 2
+       ([u, prev, ...]), node u pops u from paths[currTree] and
+       forwards the packet back to prev.
+   6.  Tree Exit: If paths[currTree] contains only the single entry node
+       ([entryNode]) and no unvisited neighbors remain in T_currTree:
+       a.  If currTree == T_0, the entire network has been exhausted;
+           node u terminates the search as NotFound.
+       b.  If currTree > T_0, node u deletes currTree from paths and
+           visitedNodes, adds currTree to visitedTrees, and executes
+           the configured tree-exit rule (Version A or Version B).
+
+5.2.  Version A: Original Ingress Egress
+
+   In Version A (serial single-token mode):
+
+   o  On Tree Exit (currTree -> T_parent): The packet exits currTree
+      solely at its original entryNode, sets currTree = T_parent, and
+      resumes Priority Forwarding Rules on T_parent from entryNode.
+   o  On Destination Found (u == d): The packet switches to ReturnToSrc
+      phase and unwinds all remaining active entries in paths back to
+      the original source node s to complete egress.
+
+5.3.  Version B: All-Edge-Nodes Egress
+
+   In Version B (multi-gateway boundary egress mode):
+
+   o  On Tree Exit (currTree -> T_parent): Rather than exiting solely
+      through entryNode, the search continues simultaneously from ALL
+      boundary gateways e in EdgeNodes(currTree) that belong to
+      T_parent.  For each such e in EdgeNodes(currTree), a continuation
+      packet is spawned on T_parent starting at e with:
+      -  currNode = e, currTree = T_parent
+      -  visitedTrees = currTree :: inherited visitedTrees
+      -  paths[currTree] and visitedNodes[currTree] removed
+      -  paths[T_parent] = [e] and visitedNodes[T_parent] = {e}
+   o  Because entryNode is guaranteed to belong to EdgeNodes(currTree)
+      whenever T_parent is connected outside T_currTree, Version B
+      explores a strict superset of the paths explored by Version A.
+
+5.4.  Churn Handling and Mid-Flight Packet Drops
+
+   During dynamic topology changes, a link required by Explore,
+   Backtrack, or Tree Exit MAY disappear while a packet is in flight.
+   If no valid next-hop link exists for the required transition, the
+   holding node MUST silently drop the packet (drop_on_churn).  Nodes
+   MUST NOT attempt ad-hoc rerouting outside the packet's monotonic
+   header rules.
+
+6.  Formal Safety, Concurrency, and Liveness Guarantees
+
+   The HLTR protocol satisfies the following formally verified
+   properties (machine-checked across a 3-stage Lean 4 proof suite):
+
+   1.  Unconditional Loop-Freedom (Churn-Invariant): Every valid packet
+       step strictly decreases the 5-tuple lexicographic rank:
+
+          Rank = (phaseWeight, remTrees, higherTrees, remNodes, stackLen)
+
+       Because Rank depends exclusively on the packet header and the
+       finite node/tree universe (and never on dynamic link state), no
+       packet or Version B branch can ever enter an infinite routing
+       loop, even under arbitrary link churn.
+   2.  Bounded Concurrent Traffic: Each packet branch terminates within
+       at most H_max <= 2|V| + |T| hops.  Under search injection rate
+       Lambda_data, maximum branching factor B_max (B_max = 1 for
+       Version A; B_max <= |V|^L for Version B), and hop delay delta_max,
+       total concurrent data packets are strictly bounded by
+       Lambda_data * B_max * H_max * delta_max at all times.
+   3.  Post-Stabilization Completeness: Once physical mobility ceases
+       and LNMST [WFC004] converges to a connected topology where T_0
+       spans V, every search initiated at s for an existing destination
+       d in V is guaranteed to locate d (and return to s in Version A)
+       in bounded steps.
+
+7.  Security Considerations
+
+   Because HLTR carries exploration state (paths, visitedNodes,
+   visitedTrees) inside the packet header, a malicious node could
+   inflate header lists to cause premature packet drops or inject
+   forged Version B branch packets.  Deployments SHOULD authenticate
+   packet headers with hop-by-hop or end-to-end integrity checks and
+   enforce per-SearchID rate limits at ingress nodes.
+
+8.  References
+
+   [WFC004]   Protocol, M., "Local Neighborhood Minimum Spanning Tree
+              (LNMST) Topology Control", Wakan uDTN Working Group,
+              draft-lnmst-topology-control-00, December 2026.
+
+   [LHS05]    Li, N., Hou, J. C., and L. Sha, "Design and Analysis of
+              an MST-Based Topology Control Algorithm", IEEE
+              Transactions on Wireless Communications, Vol. 4, No. 3,
+              pp. 1195-1206, May 2005.
+
+   [RFC2119]  Bradner, S., "Key words for use in RFCs to Indicate
+              Requirement Levels", BCP 14, RFC 2119, March 1997.
+
+   [RFC8174]  Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC
+              2119 Key Words", BCP 14, RFC 8174, May 2017.
